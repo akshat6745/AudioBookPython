@@ -45,6 +45,7 @@ from app.models.schemas import (  # noqa: E402
     GoogleSignInRequest,
     UserLoginRequest,
     UserProgressRequest,
+    SavedPassageRequest,
     UserRegisterRequest,
 )
 
@@ -719,3 +720,58 @@ def test_progress_read_without_a_row_defaults_to_chapter_start(d1, monkeypatch):
     one = _run(user_api.get_user_progress_for_novel("novel-1", caller=_auth_as("akshat")))
     assert one["lastChapterRead"] == 1
     assert one["lastParagraphIndex"] is None
+
+
+# ── Saved passages ──────────────────────────────────────────────────────────
+
+
+def test_passage_request_has_no_username_and_validates():
+    req = SavedPassageRequest(
+        username="victim", novelName="n", chapterNumber=2, paragraphIndex=0, text="x"
+    )
+    assert "username" not in req.model_dump()
+    with pytest.raises(Exception):
+        SavedPassageRequest(novelName="n", chapterNumber=0, paragraphIndex=0, text="x")
+    with pytest.raises(Exception):
+        SavedPassageRequest(novelName="n", chapterNumber=1, paragraphIndex=-1, text="x")
+    with pytest.raises(Exception):
+        SavedPassageRequest(novelName="n", chapterNumber=1, paragraphIndex=0, text="")
+
+
+def test_passage_save_is_scoped_to_token_user_and_truncated(d1, monkeypatch):
+    _seed_two_users(d1)
+    row = {"id": "p1", "chapter_number": 2, "paragraph_index": 5,
+           "text": "Hello", "created_at": "t"}
+    captured = _patch_progress_capture(d1, monkeypatch, row)
+    resp = _run(
+        user_api.save_passage(
+            SavedPassageRequest(novelName="novel-1", chapterNumber=2,
+                                paragraphIndex=5, text="  " + "a" * 5000),
+            caller=_auth_as("akshat"),
+        )
+    )
+    params = captured["params"]
+    assert params[0] == "u-akshat"
+    assert params[1:4] == ["novel-1", 2, 5]
+    assert len(params[4]) == 2000 and not params[4].startswith(" ")
+    assert "ON CONFLICT" in captured["sql"]
+    assert resp == {"id": "p1", "novelName": "novel-1", "chapterNumber": 2,
+                    "paragraphIndex": 5, "text": "Hello", "createdAt": "t"}
+
+
+def test_passage_delete_only_touches_the_callers_rows(d1, monkeypatch):
+    _seed_two_users(d1)
+    captured = _patch_progress_capture(d1, monkeypatch, None)
+    _run(user_api.delete_passage("p1", caller=_auth_as("akshat")))
+    assert "user_id = ?" in captured["sql"]
+    assert captured["params"] == ["p1", "u-akshat"]
+
+
+def test_passage_list_is_scoped(d1, monkeypatch):
+    _seed_two_users(d1)
+    _patch_progress_capture(
+        d1, monkeypatch,
+        {"id": "p1", "chapter_number": 1, "paragraph_index": 0, "text": "x", "created_at": "t"},
+    )
+    resp = _run(user_api.list_saved_passages("novel-1", caller=_auth_as("akshat")))
+    assert resp["passages"][0]["id"] == "p1"

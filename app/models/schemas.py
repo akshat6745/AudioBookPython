@@ -50,6 +50,15 @@ class UserProgressRequest(BaseModel):
     # chapter is unchanged and clears it when the chapter changes.
     paragraphIndex: Optional[int] = Field(default=None, ge=0)
 
+class SavedPassageRequest(BaseModel):
+    # No username: the caller comes from the access token.
+    novelName: str
+    chapterNumber: int = Field(ge=1)
+    # Same convention as progress: 0-based into the chapter's `content`
+    # paragraphs, chapter title not counted.
+    paragraphIndex: int = Field(ge=0)
+    text: str = Field(min_length=1)
+
 class Chapter(BaseModel):
     number: int
     title: str

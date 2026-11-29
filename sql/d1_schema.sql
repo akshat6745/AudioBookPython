@@ -66,3 +66,17 @@ CREATE INDEX IF NOT EXISTS idx_novels_user_id  ON novels(user_id);
 CREATE INDEX IF NOT EXISTS idx_chapters_novel_id ON chapters(novel_id);
 CREATE INDEX IF NOT EXISTS idx_chapters_order    ON chapters(novel_id, chapter_number);
 CREATE INDEX IF NOT EXISTS idx_progress_user     ON user_progress(user_id);
+
+-- Saved passages (bookmarks). paragraph_index follows user_progress:
+-- 0-based into chapter content, title not counted.
+CREATE TABLE IF NOT EXISTS saved_passages (
+    id              TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    novel_id        TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
+    chapter_number  INTEGER NOT NULL,
+    paragraph_index INTEGER NOT NULL,
+    text            TEXT NOT NULL,
+    created_at      TEXT DEFAULT (datetime('now')),
+    UNIQUE(user_id, novel_id, chapter_number, paragraph_index)
+);
+CREATE INDEX IF NOT EXISTS idx_passages_user_novel ON saved_passages(user_id, novel_id);

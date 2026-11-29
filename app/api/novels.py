@@ -348,6 +348,7 @@ async def delete_novel(
 
         # Delete D1 rows strictly for this novel slug and owner
         await d1.execute("DELETE FROM user_progress WHERE novel_id = ?", [target_slug])
+        await d1.execute("DELETE FROM saved_passages WHERE novel_id = ?", [target_slug])
         await d1.execute("DELETE FROM chapters WHERE novel_id = ?", [target_slug])
         await d1.execute(
             "DELETE FROM novels WHERE id = ? AND user_id = ?",

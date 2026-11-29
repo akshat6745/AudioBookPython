@@ -4,6 +4,7 @@ from fastapi.responses import HTMLResponse
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.core.tokens import TokenError, create_access_token
 from app.models.schemas import (
+    SavedPassageRequest,
     GoogleSignInRequest,
     UserLoginRequest,
     UserRegisterRequest,
@@ -462,6 +463,91 @@ async def get_user_progress_for_novel(
     }
 
 
+# ── Saved passages (bookmarks) ──────────────────────────────────────────────
+
+
+_PASSAGE_TEXT_LIMIT = 2000
+
+
+def _passage_json(row: dict, novel_name: str) -> dict:
+    return {
+        "id": row["id"],
+        "novelName": novel_name,
+        "chapterNumber": row["chapter_number"],
+        "paragraphIndex": row["paragraph_index"],
+        "text": row["text"],
+        "createdAt": row.get("created_at"),
+    }
+
+
+@router.get("/user/passages")
+async def list_saved_passages(
+    novelName: str,
+    caller: AuthenticatedUser = Depends(get_current_user),
+):
+    user = await _get_user(caller.username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    d1 = get_d1_client()
+    novel_id = await resolve_novel_id(d1, novelName, username=caller.username)
+    rows = await d1.query(
+        "SELECT id, chapter_number, paragraph_index, text, created_at "
+        "FROM saved_passages WHERE user_id = ? AND novel_id = ? "
+        "ORDER BY chapter_number, paragraph_index",
+        [user["id"], novel_id],
+    )
+    return {"passages": [_passage_json(r, novelName) for r in rows]}
+
+
+@router.post("/user/passages")
+async def save_passage(
+    request: SavedPassageRequest,
+    caller: AuthenticatedUser = Depends(get_current_user),
+):
+    user = await _get_user(caller.username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    d1 = get_d1_client()
+    novel_id = await resolve_novel_id(d1, request.novelName, username=caller.username)
+    text = request.text.strip()[:_PASSAGE_TEXT_LIMIT]
+    # Saving the same paragraph twice is a no-op (UNIQUE), so a double tap
+    # or a retry after a timeout never creates duplicates.
+    await d1.execute(
+        "INSERT INTO saved_passages "
+        "(user_id, novel_id, chapter_number, paragraph_index, text, created_at) "
+        "VALUES (?, ?, ?, ?, ?, datetime('now')) "
+        "ON CONFLICT(user_id, novel_id, chapter_number, paragraph_index) "
+        "DO UPDATE SET text = excluded.text",
+        [user["id"], novel_id, request.chapterNumber, request.paragraphIndex, text],
+    )
+    rows = await d1.query(
+        "SELECT id, chapter_number, paragraph_index, text, created_at "
+        "FROM saved_passages WHERE user_id = ? AND novel_id = ? "
+        "AND chapter_number = ? AND paragraph_index = ?",
+        [user["id"], novel_id, request.chapterNumber, request.paragraphIndex],
+    )
+    if not rows:
+        raise HTTPException(status_code=500, detail="Could not save passage")
+    return _passage_json(rows[0], request.novelName)
+
+
+@router.delete("/user/passages/{passage_id}")
+async def delete_passage(
+    passage_id: str,
+    caller: AuthenticatedUser = Depends(get_current_user),
+):
+    user = await _get_user(caller.username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    d1 = get_d1_client()
+    # Scoped to the caller: someone else's id simply matches nothing.
+    await d1.execute(
+        "DELETE FROM saved_passages WHERE id = ? AND user_id = ?",
+        [passage_id, user["id"]],
+    )
+    return {"status": "success"}
+
+
 # ── Account Deletion & Privacy Policy (Google Play Requirements) ─────────────
 
 _PROTECTED_USERNAMES = frozenset({"akshat", "demo"})
@@ -479,6 +565,7 @@ async def _delete_user_account_rows(user: dict) -> None:
     d1 = get_d1_client()
     user_id = user["id"]
     await d1.execute("DELETE FROM user_progress WHERE user_id = ?", [user_id])
+    await d1.execute("DELETE FROM saved_passages WHERE user_id = ?", [user_id])
     meta = await d1.execute("DELETE FROM users WHERE id = ?", [user_id])
     if _changed_rows(meta) == 0:
         raise HTTPException(status_code=404, detail="Account not found")
