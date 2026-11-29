@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS user_progress (
     novel_id        TEXT NOT NULL REFERENCES novels(id) ON DELETE CASCADE,
     chapter_number  INTEGER NOT NULL DEFAULT 1,
     audio_position  REAL DEFAULT 0.0,           -- seconds into audio
+    paragraph_index INTEGER,                    -- 0-based into chapter content (title not counted); NULL = chapter start
     updated_at      TEXT DEFAULT (datetime('now')),
     UNIQUE(user_id, novel_id)
 );

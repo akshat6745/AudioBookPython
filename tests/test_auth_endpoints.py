@@ -641,3 +641,81 @@ def test_privacy_and_delete_account_html_pages_render():
     del_page = _run(user_api.delete_account_page())
     assert priv.status_code == 200 and "Privacy Policy" in priv.body.decode()
     assert del_page.status_code == 200 and "/user/delete-account-web" in del_page.body.decode()
+
+
+# ── Paragraph-level progress ────────────────────────────────────────────────
+
+
+def _patch_progress_capture(d1, monkeypatch, stored_row):
+    """Capture the upsert params and serve `stored_row` back on reads."""
+    captured = {}
+
+    async def fake_execute(sql, params=None):
+        captured["sql"] = sql
+        captured["params"] = params
+        return {"changes": 1}
+
+    async def fake_query(sql, params=None):
+        if "FROM users" in sql:
+            return [dict(u) for u in d1.users if u["username"] == (params or [None])[0]]
+        return [dict(stored_row)] if stored_row is not None else []
+
+    async def fake_resolve_novel_id(_d1, novel_name, **kwargs):
+        return "novel-1"
+
+    monkeypatch.setattr(d1, "execute", fake_execute)
+    monkeypatch.setattr(d1, "query", fake_query)
+    monkeypatch.setattr(user_api, "resolve_novel_id", fake_resolve_novel_id)
+    return captured
+
+
+def test_progress_paragraph_index_is_optional_for_old_clients():
+    req = UserProgressRequest(novelName="n", lastChapterRead=3)
+    assert req.paragraphIndex is None
+
+
+def test_progress_paragraph_index_rejects_negative():
+    with pytest.raises(Exception):
+        UserProgressRequest(novelName="n", lastChapterRead=3, paragraphIndex=-1)
+
+
+def test_progress_write_sends_paragraph_and_returns_server_row(d1, monkeypatch):
+    _seed_two_users(d1)
+    captured = _patch_progress_capture(
+        d1,
+        monkeypatch,
+        {"chapter_number": 7, "paragraph_index": 41, "updated_at": "2026-11-29 10:00:00"},
+    )
+    resp = _run(
+        user_api.save_user_progress(
+            UserProgressRequest(novelName="novel-1", lastChapterRead=7, paragraphIndex=41),
+            caller=_auth_as("akshat"),
+        )
+    )
+    assert captured["params"] == ["u-akshat", "novel-1", 7, 41]
+    assert "paragraph_index" in captured["sql"]
+    assert resp["lastChapterRead"] == 7
+    assert resp["lastParagraphIndex"] == 41
+    assert resp["lastReadDate"] == "2026-11-29 10:00:00"
+
+
+def test_progress_reads_include_paragraph_index(d1, monkeypatch):
+    _seed_two_users(d1)
+    _patch_progress_capture(
+        d1,
+        monkeypatch,
+        {"novel_id": "novel-1", "chapter_number": 7, "paragraph_index": 41, "updated_at": "t"},
+    )
+    all_resp = _run(user_api.get_all_user_progress(caller=_auth_as("akshat")))
+    assert all_resp["progress"][0]["lastParagraphIndex"] == 41
+    one = _run(user_api.get_user_progress_for_novel("novel-1", caller=_auth_as("akshat")))
+    assert one["lastChapterRead"] == 7
+    assert one["lastParagraphIndex"] == 41
+
+
+def test_progress_read_without_a_row_defaults_to_chapter_start(d1, monkeypatch):
+    _seed_two_users(d1)
+    _patch_progress_capture(d1, monkeypatch, None)
+    one = _run(user_api.get_user_progress_for_novel("novel-1", caller=_auth_as("akshat")))
+    assert one["lastChapterRead"] == 1
+    assert one["lastParagraphIndex"] is None

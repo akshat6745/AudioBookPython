@@ -362,26 +362,45 @@ async def save_user_progress(
         user_id = user["id"]
         novel_id = await resolve_novel_id(d1, request.novelName, username=caller.username)
 
-        # Upsert into user_progress (INSERT OR REPLACE updates if UNIQUE constraint fires)
+        # Upsert. The server's clock stamps every write, so the most recent
+        # write from any device (app, website) wins. A client that omits
+        # paragraphIndex keeps the stored paragraph only if it is saving the
+        # same chapter; a chapter change without a paragraph resets it.
         await d1.execute(
             """
-            INSERT INTO user_progress (user_id, novel_id, chapter_number, updated_at)
-            VALUES (?, ?, ?, datetime('now'))
+            INSERT INTO user_progress
+                (user_id, novel_id, chapter_number, paragraph_index, updated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
             ON CONFLICT(user_id, novel_id)
-            DO UPDATE SET chapter_number = excluded.chapter_number,
-                          updated_at     = excluded.updated_at
+            DO UPDATE SET
+                paragraph_index = CASE
+                    WHEN excluded.paragraph_index IS NOT NULL
+                        THEN excluded.paragraph_index
+                    WHEN excluded.chapter_number = user_progress.chapter_number
+                        THEN user_progress.paragraph_index
+                    ELSE NULL
+                END,
+                chapter_number = excluded.chapter_number,
+                updated_at     = excluded.updated_at
             """,
-            [user_id, novel_id, request.lastChapterRead],
+            [user_id, novel_id, request.lastChapterRead, request.paragraphIndex],
         )
 
         rows = await d1.query(
-            "SELECT updated_at FROM user_progress WHERE user_id = ? AND novel_id = ?",
+            "SELECT chapter_number, paragraph_index, updated_at FROM user_progress "
+            "WHERE user_id = ? AND novel_id = ?",
             [user_id, novel_id],
         )
-        last_read_date = rows[0]["updated_at"] if rows else None
+        row = rows[0] if rows else {}
 
         logger.info("Saved progress to D1", username=caller.username, novel=request.novelName)
-        return {"status": "success", "message": "Progress saved", "lastReadDate": last_read_date}
+        return {
+            "status": "success",
+            "message": "Progress saved",
+            "lastChapterRead": row.get("chapter_number", request.lastChapterRead),
+            "lastParagraphIndex": row.get("paragraph_index"),
+            "lastReadDate": row.get("updated_at"),
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -399,11 +418,19 @@ async def get_all_user_progress(
 
     d1 = get_d1_client()
     rows = await d1.query(
-        "SELECT novel_id, chapter_number, updated_at FROM user_progress WHERE user_id = ?",
+        "SELECT novel_id, chapter_number, paragraph_index, updated_at "
+        "FROM user_progress WHERE user_id = ?",
         [user["id"]],
     )
     progress = [
-        {"novelName": r["novel_id"], "lastChapterRead": r["chapter_number"], "lastReadDate": r["updated_at"]}
+        {
+            "novelName": r["novel_id"],
+            "lastChapterRead": r["chapter_number"],
+            # 0-based into the chapter's content (title not counted); null =
+            # start of chapter.
+            "lastParagraphIndex": r.get("paragraph_index"),
+            "lastReadDate": r["updated_at"],
+        }
         for r in rows
     ]
     return {"progress": progress}
@@ -422,12 +449,17 @@ async def get_user_progress_for_novel(
     novel_id = await resolve_novel_id(d1, novelName, username=caller.username)
     
     rows = await d1.query(
-        "SELECT chapter_number, updated_at FROM user_progress WHERE user_id = ? AND novel_id = ?",
+        "SELECT chapter_number, paragraph_index, updated_at FROM user_progress "
+        "WHERE user_id = ? AND novel_id = ?",
         [user["id"], novel_id],
     )
-    last = rows[0]["chapter_number"] if rows else 1
-    last_read_date = rows[0]["updated_at"] if rows else None
-    return {"novelName": novelName, "lastChapterRead": last, "lastReadDate": last_read_date}
+    row = rows[0] if rows else {}
+    return {
+        "novelName": novelName,
+        "lastChapterRead": row.get("chapter_number", 1),
+        "lastParagraphIndex": row.get("paragraph_index"),
+        "lastReadDate": row.get("updated_at"),
+    }
 
 
 # ── Account Deletion & Privacy Policy (Google Play Requirements) ─────────────

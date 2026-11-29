@@ -1,0 +1,11 @@
+-- =========================================================
+-- Migration: exact paragraph position in user_progress
+-- Run BEFORE deploying the API code that reads/writes paragraph_index:
+--   wrangler d1 execute audiobookpython-db --remote --file=sql/add_progress_paragraph.sql
+--
+-- paragraph_index is 0-based into the chapter's `content` list as returned by
+-- GET /novel/{slug}/chapter/{n} (the chapter title is not counted).
+-- NULL means "start of chapter" and is what every existing row gets.
+-- Not re-runnable: ALTER TABLE errors if the column already exists.
+-- =========================================================
+ALTER TABLE user_progress ADD COLUMN paragraph_index INTEGER;

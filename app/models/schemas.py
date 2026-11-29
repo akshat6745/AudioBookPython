@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional
 
 class NovelInfo(BaseModel):
@@ -44,6 +44,11 @@ class UserProgressRequest(BaseModel):
     # No username field: the caller is identified by their access token.
     novelName: str
     lastChapterRead: int
+    # 0-based index into the chapter's `content` paragraphs (the chapter
+    # title is NOT counted). Optional so older clients that only track the
+    # chapter keep working: omitting it keeps the stored paragraph when the
+    # chapter is unchanged and clears it when the chapter changes.
+    paragraphIndex: Optional[int] = Field(default=None, ge=0)
 
 class Chapter(BaseModel):
     number: int
