@@ -5,6 +5,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import aiohttp
+import asyncio
 import structlog
 import logging
 import sys
@@ -13,7 +14,7 @@ import warnings
 # Load .env FIRST before any app module that reads env vars at import time
 load_dotenv()
 
-from app.api import novels, tts, user, epub, download, download_v2, student_audio
+from app.api import novels, tts, user, epub, download, download_v2, student_audio, ai
 from app.core.settings import settings
 
 # Configure structlog
@@ -44,6 +45,20 @@ logger = structlog.get_logger()
 
 session = None
 
+
+def _start_ai_loop():
+    """One AI job loop per worker, only when a feature flag is on and a job
+    handler exists. Returns the task, or None."""
+    from app.services.ai import config as ai_config, jobs as ai_jobs
+    from app.services.ai.provider import get_provider
+    from app.core.d1_client import get_d1_client
+
+    if not ai_config.any_enabled() or ai_jobs.get_handler() is None:
+        return None
+    rt = ai_jobs.AIRuntime(get_d1_client(), get_provider())
+    logger.info("AI job loop started", features=sorted(ai_config.enabled_features()))
+    return asyncio.create_task(ai_jobs.ai_loop(rt))
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global session
@@ -51,9 +66,17 @@ async def lifespan(app: FastAPI):
     # Set the session in the novels module
     import app.api.novels as novels_module
     novels_module.session = session
-    
+
+    ai_task = _start_ai_loop()
+
     logger.info("Application startup complete", env=settings.ENVIRONMENT)
     yield
+    if ai_task:
+        ai_task.cancel()
+        try:
+            await ai_task
+        except (asyncio.CancelledError, Exception):
+            pass
     if session:
         await session.close()
     logger.info("Application shutdown complete")
@@ -105,6 +128,7 @@ app.include_router(download.router)
 app.include_router(download_v2.router)
 app.include_router(epub.router)
 app.include_router(student_audio.router)
+app.include_router(ai.router)
 
 @app.get("/health", status_code=200)
 def health_check():

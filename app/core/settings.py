@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     TTS_RATE_LIMIT_WINDOW_SECONDS: int = 60
     DOWNLOAD_RATE_LIMIT_REQUESTS: int = 5
     DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS: int = 3600
+
+    # AI features (docs: AudiobookAppFlutter/docs/AI_FEATURES_PLAN.md).
+    # Comma list of recap,ask,voices,ambience; empty = everything off.
+    AI_FEATURES: str = ""
+    AI_PROVIDER: str = "workers_ai"  # workers_ai | anthropic
+    AI_WORKERS_MODEL: str = "@cf/meta/llama-3.1-8b-instruct"
+    # Neurons per UTC day; stays under the free 10,000.
+    AI_DAILY_NEURON_CAP: int = 9000
+    # Paid providers only; 0 = paid disabled.
+    AI_MONTHLY_BUDGET_USD: float = 0
+    ANTHROPIC_API_KEY: Optional[str] = None
     
     @property
     def is_local(self) -> bool:

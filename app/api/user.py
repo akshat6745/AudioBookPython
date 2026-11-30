@@ -27,6 +27,7 @@ from app.core.passwords import (
 )
 from app.core.settings import settings
 from app.api.novels import resolve_novel_id
+from app.services.ai import config as ai_config, jobs as ai_jobs
 from typing import Optional
 import structlog
 
@@ -362,6 +363,17 @@ async def get_me(caller: AuthenticatedUser = Depends(get_current_user)):
     }
 
 
+async def _enqueue_ai_lookahead(d1, novel_id: str, chapter_number: int) -> None:
+    """Queue AI analysis for the chapters just ahead of this reader. Never
+    fails the progress save."""
+    if not ai_config.any_enabled():
+        return
+    try:
+        await ai_jobs.enqueue_lookahead(d1, novel_id, int(chapter_number))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("AI look-ahead enqueue failed", novel=novel_id, error=str(e))
+
+
 @router.post("/user/progress")
 async def save_user_progress(
     request: UserProgressRequest,
@@ -409,6 +421,8 @@ async def save_user_progress(
             [user_id, novel_id],
         )
         row = rows[0] if rows else {}
+
+        await _enqueue_ai_lookahead(d1, novel_id, request.lastChapterRead)
 
         logger.info("Saved progress to D1", username=caller.username, novel=request.novelName)
         return {
