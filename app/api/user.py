@@ -510,6 +510,8 @@ async def save_passage(
     d1 = get_d1_client()
     novel_id = await resolve_novel_id(d1, request.novelName, username=caller.username)
     text = request.text.strip()[:_PASSAGE_TEXT_LIMIT]
+    if not text:
+        raise HTTPException(status_code=422, detail="Passage text is empty")
     # Saving the same paragraph twice is a no-op (UNIQUE), so a double tap
     # or a retry after a timeout never creates duplicates.
     await d1.execute(

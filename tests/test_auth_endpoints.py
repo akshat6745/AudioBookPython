@@ -759,6 +759,21 @@ def test_passage_save_is_scoped_to_token_user_and_truncated(d1, monkeypatch):
                     "paragraphIndex": 5, "text": "Hello", "createdAt": "t"}
 
 
+def test_passage_whitespace_only_text_is_rejected(d1, monkeypatch):
+    _seed_two_users(d1)
+    captured = _patch_progress_capture(d1, monkeypatch, {})
+    with pytest.raises(HTTPException) as exc:
+        _run(
+            user_api.save_passage(
+                SavedPassageRequest(novelName="novel-1", chapterNumber=2,
+                                    paragraphIndex=5, text=" \n\t "),
+                caller=_auth_as("akshat"),
+            )
+        )
+    assert exc.value.status_code == 422
+    assert "sql" not in captured
+
+
 def test_passage_delete_only_touches_the_callers_rows(d1, monkeypatch):
     _seed_two_users(d1)
     captured = _patch_progress_capture(d1, monkeypatch, None)
