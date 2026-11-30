@@ -1,0 +1,314 @@
+"""AI step 2: the chapter insights pass and GET /ai/recap.
+
+The model is a scripted fake (no network). D1 is SQLite with the real schema.
+The spoiler test plants a secret in the summaries of the user's current and
+next chapters and checks the recap never returns it.
+
+Run: python -m pytest tests/test_ai_insights.py
+"""
+
+import json
+import re
+import sys
+import types
+
+import pytest
+from fastapi import HTTPException
+
+try:  # pragma: no cover — same stub as test_auth_endpoints
+    import app.services.cloudflare_service  # noqa: F401
+except Exception:  # pragma: no cover
+    stub = types.ModuleType("app.services.cloudflare_service")
+    stub.get_chapter_paragraphs = lambda *a, **k: []
+    stub.upload_chapter_text_to_r2 = lambda *a, **k: ""
+    stub._r2_client = lambda: None
+    stub._r2_bucket = lambda: ""
+    sys.modules["app.services.cloudflare_service"] = stub
+
+from ai_fakes import SqliteD1, run  # noqa: E402
+
+from app.api import ai as ai_api  # noqa: E402
+from app.api import user as user_api  # noqa: E402
+from app.api.deps import AuthenticatedUser  # noqa: E402
+from app.core.settings import settings  # noqa: E402
+from app.models.schemas import UserProgressRequest  # noqa: E402
+from app.services.ai import insights, jobs  # noqa: E402
+from app.services.ai.provider import WORKERS_AI, Usage  # noqa: E402
+
+CHAPTER = [
+    "The rain had not stopped for three days when Mara reached the city gate.",
+    '"You\'re late," said the guard, Old Tomas, without looking up.',
+    "She shrugged off her wet cloak.",
+    '"The road flooded," Mara said.',
+    "Somewhere a bell rang twice.",
+]
+
+
+class ScriptedProvider:
+    """Answers each prompt kind with canned JSON and records what it was sent."""
+
+    name = WORKERS_AI
+    model = "fake-llama"
+
+    def __init__(self, invalid_first=0, summary_words=20):
+        self.calls = []
+        self.invalid_left = invalid_first
+        self.summary_words = summary_words
+
+    async def complete(self, system, user, schema, max_tokens):
+        self.calls.append({"system": system, "user": user, "max_tokens": max_tokens})
+        usage = Usage(self.name, 100)
+        if self.invalid_left:
+            self.invalid_left -= 1
+            return {"nonsense": True}, usage
+        if system == insights.SPEAKER_SYSTEM:
+            idx = [int(i) for i in re.findall(r"^\[(\d+)\]", user, re.M)]
+            names = ["Old Tomas", "Mara"]
+            out = [{"p": i, "name": names[n % 2]} for n, i in enumerate(idx)]
+            out.append({"p": 999, "name": "Ghost"})  # not a quoted paragraph
+            out.append({"p": 2, "name": "unknown"})
+            return {"speakers": out}, usage
+        if system == insights.SUMMARY_SYSTEM:
+            return {"summary": "Combined summary."}, usage
+        part = re.search(r"Part (\d+) of", user)
+        tag = part.group(1) if part else "1"
+        return {
+            "summary": " ".join(["word"] * self.summary_words),
+            "characters": [
+                {"name": "Mara", "aliases": [], "role": "courier",
+                 "voice_hint": "young woman, tired"},
+                {"name": "Tomas", "aliases": ["Old Tomas"], "role": "gate guard",
+                 "voice_hint": "old man, gruff"},
+                {"name": f"Part{tag} Person", "aliases": []},
+                {"name": ""},
+            ],
+            "mood_tags": ["rain", "city", "disco", "rain"],
+        }, usage
+
+
+@pytest.fixture
+def d1(monkeypatch):
+    fake = SqliteD1()
+    monkeypatch.setattr(user_api, "get_d1_client", lambda: fake)
+    monkeypatch.setattr(ai_api, "get_d1_client", lambda: fake)
+    fake.db.execute("INSERT INTO users (id, username, password) VALUES ('u1', 'reader', 'x')")
+    fake.db.execute("INSERT INTO users (id, username, password) VALUES ('u2', 'other', 'x')")
+    fake.db.execute("INSERT INTO novels (id, title, is_public) VALUES ('book', 'Book', 1)")
+    fake.db.execute(
+        "INSERT INTO novels (id, title, user_id, is_public) VALUES ('private', 'Mine', 'u2', 0)")
+    for novel in ("book", "private"):
+        for n in range(1, 11):
+            fake.db.execute(
+                "INSERT INTO chapters (id, novel_id, chapter_number, title, r2_content_path) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [f"{novel}_{n}", novel, n, f"Chapter title {n}", f"k/{novel}/{n}"],
+            )
+    fake.db.commit()
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _setup(monkeypatch):
+    monkeypatch.setattr(settings, "AI_FEATURES", "recap", raising=False)
+    monkeypatch.setattr(settings, "AI_DAILY_NEURON_CAP", 9000, raising=False)
+    chapters = {}
+
+    async def fake_load(_d1, job):
+        return chapters.get((job.novel_id, job.chapter_number), CHAPTER)
+
+    monkeypatch.setattr(insights, "load_paragraphs", fake_load)
+    jobs.set_handler(insights.process_chapter)
+    yield chapters
+    jobs.set_handler(None)
+
+
+def _process(d1, provider, chapter, novel="book"):
+    rt = jobs.AIRuntime(d1, provider)
+    d1.db.execute(
+        "INSERT OR IGNORE INTO ai_jobs (novel_id, chapter_number) VALUES (?, ?)", [novel, chapter])
+    d1.db.commit()
+    return run(jobs.run_once(rt))
+
+
+def _row(d1, chapter, novel="book"):
+    rows = d1.rows("SELECT * FROM chapter_insights WHERE novel_id = ? AND chapter_number = ?",
+                   [novel, chapter])
+    return rows[0] if rows else None
+
+
+# ── Insights pass ─────────────────────────────────────────────────────────────
+
+def test_chapter_insights_are_stored(d1):
+    p = ScriptedProvider()
+    assert _process(d1, p, 1) == "done"
+    row = _row(d1, 1)
+    assert row["summary"] == " ".join(["word"] * 20)
+    names = [c["name"] for c in json.loads(row["characters"])]
+    assert names == ["Mara", "Tomas", "Part1 Person"]
+    # Only quoted paragraphs, backend indexes, invalid entries dropped.
+    assert json.loads(row["speakers"]) == {"1": "Old Tomas", "3": "Mara"}
+    assert json.loads(row["mood_tags"]) == ["rain", "city"]
+    assert row["model"] == "fake-llama" and row["prompt_version"] == insights.PROMPT_VERSION
+    assert d1.rows("SELECT units FROM ai_usage")[0]["units"] == 200  # story + speakers
+
+
+def test_speaker_pass_sends_only_quoted_paragraphs_with_context(d1):
+    p = ScriptedProvider()
+    _process(d1, p, 1)
+    speaker_call = next(c for c in p.calls if c["system"] == insights.SPEAKER_SYSTEM)
+    assert "[1]" in speaker_call["user"] and "[3]" in speaker_call["user"]
+    assert "[0]" not in speaker_call["user"] and "[4]" not in speaker_call["user"]
+    assert "Somewhere a bell" not in speaker_call["user"]
+    assert "(context: She shrugged off her wet cloak.)" in speaker_call["user"]
+
+
+def test_no_speaker_call_without_dialogue(d1, _setup):
+    _setup[("book", 1)] = ["No one speaks here.", "Still nobody."]
+    p = ScriptedProvider()
+    _process(d1, p, 1)
+    assert [c["system"] for c in p.calls] == [insights.STORY_SYSTEM]
+    assert json.loads(_row(d1, 1)["speakers"]) == {}
+
+
+def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
+    monkeypatch.setattr(insights, "PART_CHARS", 170)  # two paragraphs per part
+    _setup[("book", 1)] = [f"Paragraph {i} " + "x" * 60 for i in range(6)]
+    p = ScriptedProvider()
+    _process(d1, p, 1)
+    systems = [c["system"] for c in p.calls]
+    assert systems.count(insights.STORY_SYSTEM) == 3
+    assert systems.count(insights.SUMMARY_SYSTEM) == 1
+    row = _row(d1, 1)
+    assert row["summary"] == "Combined summary."
+    names = [c["name"] for c in json.loads(row["characters"])]
+    assert names == ["Mara", "Tomas", "Part1 Person", "Part2 Person", "Part3 Person"]
+
+
+def test_known_cast_from_earlier_chapters_is_in_the_prompt(d1):
+    p = ScriptedProvider()
+    _process(d1, p, 1)
+    p2 = ScriptedProvider()
+    _process(d1, p2, 2)
+    story = next(c for c in p2.calls if c["system"] == insights.STORY_SYSTEM)
+    assert "Known cast: Mara; Tomas (also Old Tomas)" in story["user"]
+    first = next(c for c in p.calls if c["system"] == insights.STORY_SYSTEM)
+    assert "Known cast: (none yet)" in first["user"]
+
+
+def test_summary_is_capped_at_80_words(d1):
+    _process(d1, ScriptedProvider(summary_words=120), 1)
+    assert len(_row(d1, 1)["summary"].split()) == 80
+
+
+def test_invalid_output_is_retried_once(d1):
+    p = ScriptedProvider(invalid_first=1)
+    assert _process(d1, p, 1) == "done"
+    assert _row(d1, 1) is not None
+
+
+def test_invalid_output_twice_fails_the_job_and_stores_nothing(d1):
+    p = ScriptedProvider(invalid_first=2)
+    assert _process(d1, p, 1) == "failed"
+    assert _row(d1, 1) is None
+    job = d1.rows("SELECT status, error FROM ai_jobs")[0]
+    assert job["status"] == "failed" and "invalid model output" in job["error"]
+
+
+def test_missing_chapter_fails_permanently(d1, monkeypatch):
+    monkeypatch.setattr(insights, "load_paragraphs", insights._load_paragraphs)
+    assert _process(d1, ScriptedProvider(), 99) == "failed"
+
+
+# ── Recap ─────────────────────────────────────────────────────────────────────
+
+def _reader():
+    return AuthenticatedUser(id="u1", username="reader")
+
+
+def _seed_insights(d1, upto=8):
+    for n in range(1, upto + 1):
+        summary = f"Summary of chapter {n}."
+        if n >= 5:
+            summary += " SECRET: the guard is the king."
+        d1.db.execute(
+            "INSERT INTO chapter_insights (novel_id, chapter_number, summary, characters, "
+            "speakers, mood_tags, model, prompt_version) VALUES ('book', ?, ?, '[]', '{}', "
+            "'[]', 'm', 1)", [n, summary])
+    d1.db.commit()
+
+
+def _set_progress(d1, chapter, user="u1"):
+    d1.db.execute(
+        "INSERT OR REPLACE INTO user_progress (user_id, novel_id, chapter_number) "
+        "VALUES (?, 'book', ?)", [user, chapter])
+    d1.db.commit()
+
+
+def test_recap_returns_up_to_three_chapters_before_the_current_one(d1):
+    _seed_insights(d1)
+    _set_progress(d1, 5)
+    out = run(ai_api.ai_recap("book", caller=_reader()))
+    assert [c["chapterNumber"] for c in out["chapters"]] == [2, 3, 4]
+    assert out["chapters"][0]["title"] == "Chapter title 2"
+    assert out["currentChapter"] == 5
+
+
+def test_recap_never_mentions_the_current_or_later_chapters(d1):
+    _seed_insights(d1)
+    for chapter in range(1, 9):
+        # Plant the secret in the reader's current chapter and everything later.
+        d1.db.execute(
+            "UPDATE chapter_insights SET summary = CASE WHEN chapter_number >= ? "
+            "THEN 'SECRET: the guard is the king.' ELSE 'Heard already.' END", [chapter])
+        d1.db.commit()
+        _set_progress(d1, chapter)
+        out = run(ai_api.ai_recap("Book", caller=_reader()))  # title resolves too
+        text = out.body.decode() if hasattr(out, "status_code") else json.dumps(out)
+        assert "SECRET" not in text
+
+
+def test_recap_uses_server_progress_only(d1):
+    """The client can't ask for a later position: the endpoint takes no chapter."""
+    import inspect
+    assert list(inspect.signature(ai_api.ai_recap).parameters) == ["novel", "caller"]
+
+
+def test_recap_is_empty_at_chapter_one_or_before_insights_exist(d1):
+    _set_progress(d1, 1)
+    _seed_insights(d1)
+    assert run(ai_api.ai_recap("book", caller=_reader())).status_code == 204
+    d1.db.execute("DELETE FROM chapter_insights")
+    _set_progress(d1, 4)
+    assert run(ai_api.ai_recap("book", caller=_reader())).status_code == 204
+
+
+def test_recap_without_progress_is_empty(d1):
+    _seed_insights(d1)
+    assert run(ai_api.ai_recap("book", caller=_reader())).status_code == 204
+
+
+def test_recap_is_hidden_when_the_flag_is_off(d1, monkeypatch):
+    monkeypatch.setattr(settings, "AI_FEATURES", "ask", raising=False)
+    with pytest.raises(HTTPException) as e:
+        run(ai_api.ai_recap("book", caller=_reader()))
+    assert e.value.status_code == 404
+
+
+def test_recap_of_someone_elses_private_book_is_not_found(d1):
+    with pytest.raises(HTTPException) as e:
+        run(ai_api.ai_recap("private", caller=_reader()))
+    assert e.value.status_code == 404
+
+
+def test_end_to_end_progress_to_recap(d1):
+    """Read chapter 1, analysis runs ahead, return at chapter 3: recap of 1-2."""
+    run(user_api.save_user_progress(
+        UserProgressRequest(novelName="book", lastChapterRead=1), caller=_reader()))
+    rt = jobs.AIRuntime(d1, ScriptedProvider())
+    while run(jobs.run_once(rt)) == "done":
+        pass
+    assert len(d1.rows("SELECT * FROM chapter_insights")) == 4
+    run(user_api.save_user_progress(
+        UserProgressRequest(novelName="book", lastChapterRead=3), caller=_reader()))
+    out = run(ai_api.ai_recap("book", caller=_reader()))
+    assert [c["chapterNumber"] for c in out["chapters"]] == [1, 2]

@@ -60,6 +60,11 @@ class AIRuntime:
         return result
 
 
+class PermanentJobError(Exception):
+    """Retrying won't help (bad model output after its retry, missing chapter):
+    mark the job failed now."""
+
+
 Handler = Callable[[AIRuntime, Job], Awaitable[None]]
 _handler: Optional[Handler] = None
 
@@ -119,6 +124,14 @@ async def mark_error(d1, job: Job, error: str) -> None:
     )
 
 
+async def mark_failed(d1, job: Job, error: str) -> None:
+    await d1.execute(
+        "UPDATE ai_jobs SET status = 'failed', leased_until = NULL, error = ? "
+        "WHERE novel_id = ? AND chapter_number = ?",
+        [error[:500], job.novel_id, job.chapter_number],
+    )
+
+
 async def release(d1, job: Job) -> None:
     """Give the job back without counting the attempt (budget ran out)."""
     await d1.execute(
@@ -149,6 +162,11 @@ async def run_once(rt: AIRuntime) -> str:
     except BudgetExhausted:
         await release(rt.d1, job)
         return "budget"
+    except PermanentJobError as e:
+        await mark_failed(rt.d1, job, f"{type(e).__name__}: {e}")
+        logger.warning("AI job failed permanently", novel=job.novel_id,
+                       chapter=job.chapter_number, error=str(e))
+        return "failed"
     except Exception as e:  # noqa: BLE001 — one bad chapter must not stop the loop
         msg = f"{type(e).__name__}: {e}"
         await mark_error(rt.d1, job, msg)

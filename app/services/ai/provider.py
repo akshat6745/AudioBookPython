@@ -36,6 +36,10 @@ class ProviderError(RuntimeError):
     """The model call failed or returned something that isn't the JSON asked for."""
 
 
+class InvalidOutput(ProviderError):
+    """The model answered, but not with the JSON asked for."""
+
+
 class ProviderDisabled(ProviderError):
     """The provider can't be used with the current config."""
 
@@ -61,10 +65,10 @@ def _parse_json(value: Any) -> dict:
         try:
             parsed = json.loads(text)
         except json.JSONDecodeError as e:
-            raise ProviderError(f"model returned invalid JSON: {e}") from e
+            raise InvalidOutput(f"model returned invalid JSON: {e}") from e
         if isinstance(parsed, dict):
             return parsed
-    raise ProviderError(f"model returned {type(value).__name__}, expected a JSON object")
+    raise InvalidOutput(f"model returned {type(value).__name__}, expected a JSON object")
 
 
 def workers_ai_neurons(prompt_tokens: int, completion_tokens: int) -> float:

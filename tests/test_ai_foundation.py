@@ -10,10 +10,8 @@ Run: python -m pytest tests/test_ai_foundation.py
 
 import asyncio
 import json
-import sqlite3
 import sys
 import types
-from pathlib import Path
 
 import httpx
 import pytest
@@ -44,38 +42,7 @@ from app.services.ai.provider import (  # noqa: E402
     workers_ai_neurons,
 )
 
-SQL = Path(__file__).resolve().parent.parent / "sql"
-
-
-def _run(coro):
-    return asyncio.new_event_loop().run_until_complete(coro)
-
-
-class SqliteD1:
-    """The D1Client interface over a local SQLite database."""
-
-    def __init__(self):
-        self.db = sqlite3.connect(":memory:")
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript((SQL / "d1_schema.sql").read_text())
-        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(user_progress)")}
-        if "paragraph_index" not in cols:
-            self.db.execute("ALTER TABLE user_progress ADD COLUMN paragraph_index INTEGER")
-        self.db.executescript((SQL / "add_ai.sql").read_text())
-
-    async def query(self, sql, params=None):
-        cur = self.db.execute(sql, params or [])
-        rows = [dict(r) for r in cur.fetchall()]
-        self.db.commit()
-        return rows
-
-    async def execute(self, sql, params=None):
-        cur = self.db.execute(sql, params or [])
-        self.db.commit()
-        return {"changes": cur.rowcount}
-
-    def rows(self, sql, params=()):
-        return [dict(r) for r in self.db.execute(sql, params).fetchall()]
+from ai_fakes import SqliteD1, run as _run  # noqa: E402
 
 
 class FakeProvider:

@@ -47,14 +47,18 @@ session = None
 
 
 def _start_ai_loop():
-    """One AI job loop per worker, only when a feature flag is on and a job
-    handler exists. Returns the task, or None."""
+    """One AI job loop per worker, only when a feature flag is on. Every
+    feature reads the same per-chapter insights, so there is one handler.
+    Returns the task, or None."""
     from app.services.ai import config as ai_config, jobs as ai_jobs
     from app.services.ai.provider import get_provider
     from app.core.d1_client import get_d1_client
 
-    if not ai_config.any_enabled() or ai_jobs.get_handler() is None:
+    if not ai_config.any_enabled():
         return None
+    if ai_jobs.get_handler() is None:
+        from app.services.ai import insights
+        ai_jobs.set_handler(insights.process_chapter)
     rt = ai_jobs.AIRuntime(get_d1_client(), get_provider())
     logger.info("AI job loop started", features=sorted(ai_config.enabled_features()))
     return asyncio.create_task(ai_jobs.ai_loop(rt))
