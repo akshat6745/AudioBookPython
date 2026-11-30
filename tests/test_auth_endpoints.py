@@ -790,3 +790,29 @@ def test_passage_list_is_scoped(d1, monkeypatch):
     )
     resp = _run(user_api.list_saved_passages("novel-1", caller=_auth_as("akshat")))
     assert resp["passages"][0]["id"] == "p1"
+
+
+# ── Google-linked flag (clients hide "Link Google") ──────────────────────────
+
+def test_login_reports_google_not_linked(d1):
+    register("akshat", "s3cret!")
+    assert login("akshat", "s3cret!")["googleLinked"] is False
+
+
+def test_login_reports_google_linked(d1):
+    d1.users.append(_legacy_row("linked", hash_password("pw-123!"), google_sub="sub-9"))
+    assert login("linked", "pw-123!")["googleLinked"] is True
+
+
+def test_me_reports_link_state(d1):
+    _seed_two_users(d1)
+    me = _run(user_api.get_me(caller=_auth_as("akshat")))
+    assert me == {"username": "akshat", "googleLinked": False}
+    d1.users[0]["google_sub"] = "sub-1"
+    assert _run(user_api.get_me(caller=_auth_as("akshat")))["googleLinked"] is True
+
+
+def test_me_for_deleted_user_is_401(d1):
+    with pytest.raises(HTTPException) as exc:
+        _run(user_api.get_me(caller=_auth_as("ghost")))
+    assert exc.value.status_code == 401

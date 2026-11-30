@@ -37,7 +37,7 @@ router = APIRouter()
 _INVALID_CREDENTIALS = "Invalid username or password"
 
 
-def _session_response(user: dict) -> dict:
+def _session_response(user: dict, google_linked: Optional[bool] = None) -> dict:
     """The payload returned by a successful sign-in.
 
     Explicitly built field by field rather than spreading the user row, so a
@@ -56,6 +56,10 @@ def _session_response(user: dict) -> dict:
         "username": user["username"],
         "access_token": token,
         "token_type": "bearer",
+        # Lets clients hide "Link Google" for accounts that already are.
+        "googleLinked": (
+            bool(user.get("google_sub")) if google_linked is None else google_linked
+        ),
     }
 
 
@@ -244,7 +248,7 @@ async def google_sign_in(request: GoogleSignInRequest):
                 username=username,
                 google_sub=identity.subject,
             )
-            return _session_response(existing)
+            return _session_response(existing, google_linked=True)
 
         await _create_google_user(identity)
         # D1 has no RETURNING, so re-read the row to get its generated id —
@@ -344,6 +348,18 @@ async def link_google_account(
         google_sub=identity.subject,
     )
     return {"status": "success", "linked": True, "email": identity.email}
+
+
+@router.get("/user/me")
+async def get_me(caller: AuthenticatedUser = Depends(get_current_user)):
+    """The signed-in account: who it is and whether Google is linked."""
+    user = await _get_user(caller.username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {
+        "username": user["username"],
+        "googleLinked": bool(user.get("google_sub")),
+    }
 
 
 @router.post("/user/progress")
