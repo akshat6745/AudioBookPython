@@ -32,6 +32,24 @@ def cover_r2_key(novel_slug: str) -> str:
     return f"covers/{novel_slug}.png"
 
 
+COVER_THUMB_WIDTHS = (160, 240, 320, 480)
+
+
+def cover_thumb_r2_key(novel_slug: str, width: int) -> str:
+    return f"{cover_r2_key(novel_slug)}.w{width}.webp"
+
+
+def delete_cover_thumbs(novel_slug: str) -> None:
+    """Best-effort: drop resized covers so they're rebuilt from the new one."""
+    try:
+        _r2_client().delete_objects(
+            Bucket=_r2_bucket(),
+            Delete={"Objects": [{"Key": cover_thumb_r2_key(novel_slug, w)} for w in COVER_THUMB_WIDTHS]},
+        )
+    except Exception as exc:  # pragma: no cover - network
+        logger.warning("Failed to delete cover thumbnails", slug=novel_slug, error=str(exc))
+
+
 async def store_novel(
     novel,
     chapters: list,
@@ -131,6 +149,7 @@ async def store_novel(
                 Body=cover_image,
                 ContentType="image/jpeg",
             )
+            delete_cover_thumbs(slug)
             await d1.execute(
                 "UPDATE novels SET cover_url = ? WHERE id = ?",
                 [r2_key, slug],

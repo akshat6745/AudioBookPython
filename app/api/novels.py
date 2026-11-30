@@ -9,7 +9,12 @@ from app.core.config import DOC_ID
 from app.core.utils import get_headers
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import get_chapter_paragraphs, _r2_client, _r2_bucket
-from app.services.novel_store import cover_r2_key, generate_slug
+from app.services.novel_store import (
+    COVER_THUMB_WIDTHS,
+    cover_r2_key,
+    cover_thumb_r2_key,
+    generate_slug,
+)
 import aiohttp
 import re
 from fastapi.responses import StreamingResponse
@@ -379,6 +384,9 @@ async def delete_novel(
             )
             if not still_used:
                 r2_keys_to_delete.append(cover_key)
+        r2_keys_to_delete.extend(
+            cover_thumb_r2_key(target_slug, w) for w in COVER_THUMB_WIDTHS
+        )
 
         if r2_keys_to_delete or target_slug:
             def _delete_r2_keys(keys: list[str], slug: str) -> None:

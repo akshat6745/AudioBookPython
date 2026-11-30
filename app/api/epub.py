@@ -1,4 +1,10 @@
-from fastapi import APIRouter, UploadFile, HTTPException, Depends
+from fastapi import APIRouter, UploadFile, HTTPException, Depends, Header, Query
+from fastapi.concurrency import run_in_threadpool
+from collections import OrderedDict
+from PIL import Image
+import hashlib
+import io
+import time
 from typing import Optional
 from fastapi.responses import Response
 from app.api.deps import AuthenticatedUser, get_current_user
@@ -7,7 +13,13 @@ from app.services.epub_parser import parse_epub_content
 from app.core.supabase_client import get_supabase_client   # still used for epub_images only
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import _r2_client, _r2_bucket
-from app.services.novel_store import cover_r2_key, store_novel
+from app.services.novel_store import (
+    COVER_THUMB_WIDTHS,
+    cover_r2_key,
+    cover_thumb_r2_key,
+    delete_cover_thumbs,
+    store_novel,
+)
 from app.services.cover_generator import generate_cover
 from botocore.exceptions import ClientError
 import re
@@ -202,69 +214,136 @@ async def get_novel_images_list(novel_id: str):
 
 # ── Novel Cover (generated + cached in R2) ────────────────────────────────────
 
+# Thumbnails: the clients show covers at <= ~240 css px, but originals are
+# up to 1824x2726 (~20 MB of RAM each once a browser decodes them). Serve a
+# resized WebP instead, cached in R2 and in a small in-process LRU so a page
+# of covers doesn't cost one slow R2 round trip each.
+_THUMB_WIDTHS = COVER_THUMB_WIDTHS
+_THUMB_CACHE_MAX = 256  # ~25 KB each → a few MB of RAM at most
+# Per worker process; entries expire so a re-uploaded cover shows up on every
+# worker within the TTL even though only one worker handled the upload.
+_THUMB_CACHE_TTL = 3600
+_thumb_cache: "OrderedDict[str, tuple[bytes, str, float]]" = OrderedDict()
+_COVER_CACHE_HEADERS = {
+    # A day fresh, then revalidated with the ETag (a cheap 304).
+    "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
+}
+
+
+def _evict_thumbs(novel_id: str) -> None:
+    for w in _THUMB_WIDTHS:
+        _thumb_cache.pop(f"{novel_id}@{w}", None)
+
+
+def _snap_width(w: int) -> int:
+    for allowed in _THUMB_WIDTHS:
+        if w <= allowed:
+            return allowed
+    return _THUMB_WIDTHS[-1]
+
+
+def _make_thumbnail(image_bytes: bytes, width: int) -> bytes:
+    with Image.open(io.BytesIO(image_bytes)) as im:
+        im = im.convert("RGB")
+        if im.width > width:
+            height = round(im.height * width / im.width)
+            im = im.resize((width, height), Image.LANCZOS)
+        out = io.BytesIO()
+        im.save(out, format="WEBP", quality=78, method=4)
+        return out.getvalue()
+
+
+def _etag(data: bytes) -> str:
+    return '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
+
+
+def _cover_response(data: bytes, media_type: str, if_none_match: Optional[str]) -> Response:
+    tag = _etag(data)
+    headers = {**_COVER_CACHE_HEADERS, "ETag": tag}
+    if if_none_match and tag in if_none_match:
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type=media_type, headers=headers)
+
+
+def _r2_get(key: str) -> Optional[tuple[bytes, str]]:
+    try:
+        obj = _r2_client().get_object(Bucket=_r2_bucket(), Key=key)
+        return obj["Body"].read(), obj.get("ContentType", "image/png")
+    except ClientError:
+        return None
+
+
+def _r2_put(key: str, data: bytes, content_type: str) -> None:
+    _r2_client().put_object(Bucket=_r2_bucket(), Key=key, Body=data, ContentType=content_type)
+
+
+async def _original_cover(novel_id: str) -> tuple[bytes, str]:
+    """The full-size cover from R2, generating (and caching) one if missing."""
+    r2_key = cover_r2_key(novel_id)
+    # boto3 is blocking: keep it off the event loop.
+    found = await run_in_threadpool(_r2_get, r2_key)
+    if found:
+        return found
+
+    d1 = get_d1_client()
+    rows = await d1.query("SELECT title, author FROM novels WHERE id = ?", [novel_id])
+    if not rows:
+        raise HTTPException(status_code=404, detail="Novel not found")
+
+    image_bytes = await run_in_threadpool(generate_cover, rows[0]["title"], rows[0].get("author"))
+    try:
+        await run_in_threadpool(_r2_put, r2_key, image_bytes, "image/png")
+        await d1.execute("UPDATE novels SET cover_url = ? WHERE id = ?", [r2_key, novel_id])
+        logger.info("Generated and cached cover", novel=novel_id)
+    except Exception as upload_err:
+        logger.warning("Failed to cache cover in R2", error=str(upload_err))
+    return image_bytes, "image/png"
+
+
 @router.get("/novel/{novel_id}/cover")
-async def get_novel_cover(novel_id: str):
+async def get_novel_cover(
+    novel_id: str,
+    w: Optional[int] = Query(default=None, ge=1, le=4000),
+    if_none_match: Optional[str] = Header(default=None),
+):
     """
-    Return a cover image for the novel.
-    If one exists in R2, serve it. Otherwise generate it, upload to R2, and serve.
+    Return a cover image for the novel. If none exists in R2 one is generated.
+    `?w=` returns a WebP thumbnail at the nearest of 160/240/320/480 px wide.
     """
     try:
-        r2_key = cover_r2_key(novel_id)
+        if w is None:
+            data, media_type = await _original_cover(novel_id)
+            return _cover_response(data, media_type, if_none_match)
 
-        # Try serving from R2 cache
-        try:
-            obj = _r2_client().get_object(Bucket=_r2_bucket(), Key=r2_key)
-            image_bytes = obj["Body"].read()
-            content_type = obj.get("ContentType", "image/png")
-            return Response(
-                content=image_bytes,
-                media_type=content_type,
-                headers={"Cache-Control": "public, max-age=86400"},
-            )
-        except ClientError:
-            pass  # Not cached yet — generate below
+        width = _snap_width(w)
+        cache_key = f"{novel_id}@{width}"
+        hit = _thumb_cache.get(cache_key)
+        if hit and time.monotonic() - hit[2] < _THUMB_CACHE_TTL:
+            _thumb_cache.move_to_end(cache_key)
+            return _cover_response(hit[0], hit[1], if_none_match)
 
-        # Fetch novel metadata from D1
-        d1 = get_d1_client()
-        rows = await d1.query(
-            "SELECT title, author FROM novels WHERE id = ?", [novel_id]
-        )
-        if not rows:
-            raise HTTPException(status_code=404, detail="Novel not found")
+        thumb_key = cover_thumb_r2_key(novel_id, width)
+        found = await run_in_threadpool(_r2_get, thumb_key)
+        if found:
+            data = found[0]
+        else:
+            original, _ = await _original_cover(novel_id)
+            data = await run_in_threadpool(_make_thumbnail, original, width)
+            try:
+                await run_in_threadpool(_r2_put, thumb_key, data, "image/webp")
+            except Exception as upload_err:
+                logger.warning("Failed to cache cover thumbnail", error=str(upload_err))
 
-        title = rows[0]["title"]
-        author = rows[0].get("author")
-
-        # Generate cover
-        image_bytes = generate_cover(title, author)
-
-        # Upload to R2 for caching
-        try:
-            _r2_client().put_object(
-                Bucket=_r2_bucket(),
-                Key=r2_key,
-                Body=image_bytes,
-                ContentType="image/png",
-            )
-            # Update cover_url in D1
-            await d1.execute(
-                "UPDATE novels SET cover_url = ? WHERE id = ?",
-                [r2_key, novel_id],
-            )
-            logger.info("Generated and cached cover", novel=novel_id)
-        except Exception as upload_err:
-            logger.warning("Failed to cache cover in R2", error=str(upload_err))
-
-        return Response(
-            content=image_bytes,
-            media_type="image/png",
-            headers={"Cache-Control": "public, max-age=86400"},
-        )
+        _thumb_cache[cache_key] = (data, "image/webp", time.monotonic())
+        _thumb_cache.move_to_end(cache_key)
+        if len(_thumb_cache) > _THUMB_CACHE_MAX:
+            _thumb_cache.popitem(last=False)
+        return _cover_response(data, "image/webp", if_none_match)
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Error generating cover", novel=novel_id, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Error generating cover: {str(e)}")
+        logger.error("Error serving cover", novel=novel_id, error=str(e))
+        raise HTTPException(status_code=500, detail="Error serving cover")
 
 
 @router.post("/generate-all-covers")
@@ -339,6 +418,8 @@ async def upload_novel_cover(
             "UPDATE novels SET cover_url = ? WHERE id = ?",
             [r2_key, novel_id],
         )
+        await run_in_threadpool(delete_cover_thumbs, novel_id)
+        _evict_thumbs(novel_id)
 
         logger.info("Uploaded custom cover", novel=novel_id, size=len(image_bytes))
         return {"message": "Cover uploaded", "novel": novel_id}
