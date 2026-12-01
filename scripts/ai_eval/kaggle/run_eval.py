@@ -35,7 +35,7 @@ MODELS = {
 }
 ORDER = ["llama31-8b", "qwen25-14b", "qwen3-30b-a3b", "granite4-micro"]
 
-IN_DIR = next(iter(glob.glob("/kaggle/input/*/chapters.jsonl")), "chapters.jsonl")
+IN_DIR = next(iter(glob.glob("/kaggle/input/**/chapters.jsonl", recursive=True)), "chapters.jsonl")
 IN_DIR = os.path.dirname(os.path.abspath(IN_DIR))
 OUT = "/kaggle/working/out" if os.path.isdir("/kaggle/working") else "out"
 PORT = 8000
