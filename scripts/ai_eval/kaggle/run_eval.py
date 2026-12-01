@@ -15,8 +15,9 @@ from when the model is serving), EVAL_TOTAL_MIN (hard cap from script start;
 no new chapter after it minus a drain margin), EVAL_DRY=1 (CPU dry run: prove
 the offline install, the model files and the data path with a fake model).
 
-Zero GPU waste: vLLM installs offline from the wheels cache notebook and the
-model loads from the weights cache notebook (both built on CPU). Nothing is
+Zero GPU waste: vLLM comes pre-installed from the site-packages cache notebook
+(put first on PYTHONPATH, no install) and the model loads from the weights
+cache notebook (both built on CPU). Nothing is
 downloaded here; a missing cache stops the run at once.
 
 Speed: the story call is the only chain (its characters feed the next
@@ -77,8 +78,8 @@ def find_cache(marker_glob):
     return os.path.dirname(hits[0]) if hits else None
 
 
-def wheels_dir():
-    return find_cache("wheels/CACHE_INFO.json")
+def site_dir():
+    return find_cache("site/CACHE_INFO.json")
 
 
 def model_dir(key):
@@ -203,13 +204,14 @@ async def run_book(ins, rt, chapters, sink, skipped):
 def start_server(path, extra, log_path):
     import torch
     tp = max(1, torch.cuda.device_count())
-    cmd = ["vllm", "serve", path, "--port", str(PORT), "--dtype", "half",
+    cmd = [sys.executable, os.path.join(site_dir(), "bin", "vllm"), "serve", path, "--port", str(PORT), "--dtype", "half",
            "--tensor-parallel-size", str(tp), "--max-model-len", str(MAX_LEN),
            "--gpu-memory-utilization", "0.90", "--max-num-seqs", "32",
            "--served-model-name", "m", *extra]
     print("+", " ".join(cmd), flush=True)
     log = open(log_path, "w")
-    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1",
+           "PYTHONPATH": site_dir() + os.pathsep + os.environ.get("PYTHONPATH", "")}
     return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
 
 
@@ -306,15 +308,15 @@ class FakeRuntime(Runtime):
 
 def check_caches(keys):
     """Stop at once (seconds, not minutes) if anything would need a download."""
-    wd = wheels_dir()
+    wd = site_dir()
     problems = []
     if wd is None:
-        problems.append("wheels cache not attached")
+        problems.append("vLLM site-packages cache not attached")
     else:
         info = json.load(open(os.path.join(wd, "CACHE_INFO.json")))
         here = f"{sys.version_info.major}.{sys.version_info.minor}"
         if info["python"] != here:
-            problems.append(f"wheels built for Python {info['python']}, this is {here}")
+            problems.append(f"vLLM cache built for Python {info['python']}, this is {here}")
     for k in keys:
         if model_dir(k) is None:
             problems.append(f"model cache for {k} not attached")
@@ -324,13 +326,10 @@ def check_caches(keys):
     return wd
 
 
-def install_offline(wd):
-    try:
-        import vllm  # noqa: F401
-        return
-    except ImportError:
-        pass
-    sh(f"pip install -q --no-index --find-links {wd} vllm 2>&1 | grep -v -i 'incompatible' | tail -3")
+def use_cached_site(wd):
+    """No install: the cached folder goes first on the import path."""
+    sys.path.insert(0, wd)
+    os.environ["PYTHONPATH"] = wd + os.pathsep + os.environ.get("PYTHONPATH", "")
 
 
 def main():
@@ -338,7 +337,7 @@ def main():
     wd = check_caches(keys)
     if not DRY:
         sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
-    install_offline(wd)
+    use_cached_site(wd)
     print(f"setup {time.time() - T0:.0f}s", flush=True)
     ins = load_insights()
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
@@ -370,9 +369,20 @@ def main():
 
 def dry_run(ins, keys, books):
     """Everything the GPU run does except serving the model."""
+    import torch
     import vllm
     from transformers import AutoConfig, AutoTokenizer
-    report = {"vllm": vllm.__version__, "setup_seconds": round(time.time() - T0)}
+    site = site_dir()
+    cli = subprocess.run([sys.executable, os.path.join(site, "bin", "vllm"), "--version"],
+                         capture_output=True, text=True, timeout=300,
+                         env={**os.environ, "PYTHONPATH": site})
+    report = {"vllm": vllm.__version__, "setup_seconds": round(time.time() - T0),
+              "vllm_from_cache": vllm.__file__.startswith(site),
+              "torch_from_cache": torch.__file__.startswith(site), "torch": torch.__version__,
+              "vllm_cli": (cli.stdout.strip() or cli.stderr.strip())[-120:]}
+    if not (report["vllm_from_cache"] and report["torch_from_cache"]) or cli.returncode:
+        print("DRY RUN FAILED " + json.dumps(report), flush=True)
+        sys.exit(1)
     for k in keys:
         d = model_dir(k)
         AutoConfig.from_pretrained(d, local_files_only=True)
