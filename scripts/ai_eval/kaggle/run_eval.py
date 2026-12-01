@@ -159,6 +159,10 @@ async def run_book(ins, rt, chapters, sink, skipped):
             continue
         cast_groups.append(story["characters"])
         rec.update(ok=True, **story)
+        if not story.get("story", True):  # front/back matter: no speaker call
+            rec.update(speakers={}, seconds=round(time.time() - t, 1))
+            sink.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            continue
         pending.append(asyncio.create_task(finish(rec, c["paragraphs"], cast, story, t)))
         print(f"  {c['book']} ch{c['chapter']} story {round(time.time() - t, 1)}s", flush=True)
     await asyncio.gather(*pending)

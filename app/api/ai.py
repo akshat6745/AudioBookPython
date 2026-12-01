@@ -50,10 +50,14 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
         "SELECT ci.chapter_number, ci.summary, c.title FROM chapter_insights ci "
         "LEFT JOIN chapters c ON c.novel_id = ci.novel_id "
         "AND c.chapter_number = ci.chapter_number "
-        "WHERE ci.novel_id = ? AND ci.chapter_number >= ? AND ci.chapter_number < ? "
-        "ORDER BY ci.chapter_number",
-        [novel_id, max(1, current - RECAP_CHAPTERS), current],
+        # Story chapters only (no preface/contents); look a little further back
+        # so front matter doesn't use up the window. Never the current chapter.
+        "WHERE ci.novel_id = ? AND ci.is_story = 1 "
+        "AND ci.chapter_number >= ? AND ci.chapter_number < ? "
+        "ORDER BY ci.chapter_number DESC LIMIT ?",
+        [novel_id, max(1, current - 2 * RECAP_CHAPTERS), current, RECAP_CHAPTERS],
     )
+    insights = list(reversed(insights))
     if not insights:
         return Response(status_code=204)
     return {

@@ -28,7 +28,7 @@ from app.services.ai.provider import InvalidOutput
 
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2  # 2: story flag; characters/speakers grounded in the text
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -71,8 +71,9 @@ STORY_SCHEMA = {
             },
         },
         "mood_tags": {"type": "array", "items": {"type": "string", "enum": list(MOODS)}},
+        "story": {"type": "boolean"},
     },
-    "required": ["summary", "characters", "mood_tags"],
+    "required": ["summary", "characters", "mood_tags", "story"],
 }
 
 SPEAKER_SCHEMA = {
@@ -104,7 +105,11 @@ STORY_SYSTEM = (
     "reuse the exact name from the known cast when it is the same person. "
     "aliases = other names or titles used for them. role = a few words. "
     "voice_hint = a few words on how they would sound (age, gender, manner), or ''.\n"
-    f"- mood_tags: 0 to 3 from exactly this list: {', '.join(MOODS)}."
+    f"- mood_tags: 0 to 3 from exactly this list: {', '.join(MOODS)}.\n"
+    "- story: false when this text is not part of the story itself: title page, "
+    "copyright, contents, dedication, a preface or introduction by someone else, "
+    "acknowledgements, about the author, adverts, a licence, or a part-title page "
+    "holding only an epigraph. Otherwise true."
 )
 
 SPEAKER_SYSTEM = (
@@ -158,7 +163,9 @@ def validate_story(out: dict) -> dict:
         m = _clean_str(m).lower()
         if m in MOODS and m not in mood_tags:
             mood_tags.append(m)
-    return {"summary": _trim_words(summary), "characters": characters, "mood_tags": mood_tags[:3]}
+    story = out.get("story", True)
+    return {"summary": _trim_words(summary), "characters": characters,
+            "mood_tags": mood_tags[:3], "story": story is not False}
 
 
 def validate_speakers(out: dict, allowed: set[int]) -> dict[int, str]:
@@ -204,6 +211,29 @@ def split_parts(items: list[str], limit: int, max_items: int | None = None) -> l
     if cur:
         parts.append(cur)
     return parts
+
+
+# Words that don't identify anyone on their own ("Mr. Bennet" must not match
+# on "Mr.").
+_NAME_STOPWORDS = {
+    "the", "a", "an", "of", "and", "mr", "mrs", "miss", "ms", "dr", "sir", "ser",
+    "lord", "lady", "king", "queen", "prince", "princess", "master", "mister",
+    "madam", "captain", "father", "mother", "uncle", "aunt", "old", "young", "elder",
+}
+
+
+def _name_words(name: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z'’-]+", name.lower())
+            if len(w) > 2 and w not in _NAME_STOPWORDS}
+
+
+def text_words(paragraphs: list[str]) -> set[str]:
+    return set(re.findall(r"[a-z][a-z'’-]+", "\n".join(paragraphs).lower()))
+
+
+def grounded(name: str, words: set[str]) -> bool:
+    """A name (or label like "guard") counts when one of its words is in the text."""
+    return bool(_name_words(name) & words)
 
 
 def merge_characters(groups: list[list[dict]]) -> list[dict]:
@@ -315,17 +345,24 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
         summary = await _call_validated(
             rt, SUMMARY_SYSTEM, joined, SUMMARY_SCHEMA, 250, validate_summary
         )
+    is_story = any(s["story"] for s in stories)
+    if not is_story:
+        return {"summary": summary, "characters": [], "mood_tags": [], "story": False}
     characters = merge_characters([cast, *[s["characters"] for s in stories]])
-    # Keep only who is in this chapter; the cast from earlier chapters only
-    # supplies canonical names and aliases.
+    # Keep only who the model saw in this chapter AND whose name is in its
+    # text: models re-list the known cast, and invent labels ("The narrator").
+    # The cast from earlier chapters only supplies canonical names and aliases.
     in_chapter = {c["name"].lower() for s in stories for c in s["characters"]}
+    words = text_words(paragraphs)
     characters = [c for c in characters
-                  if c["name"].lower() in in_chapter
-                  or any(a.lower() in in_chapter for a in c["aliases"])]
+                  if (c["name"].lower() in in_chapter
+                      or any(a.lower() in in_chapter for a in c["aliases"]))
+                  and any(grounded(n, words) for n in [c["name"], *c["aliases"]])]
     moods: list[str] = []
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]
-    return {"summary": summary, "characters": characters, "mood_tags": moods[:3]}
+    return {"summary": summary, "characters": characters, "mood_tags": moods[:3],
+            "story": True}
 
 
 async def analyse_speakers(
@@ -359,12 +396,18 @@ async def analyse_speakers(
             ))
         except PermanentJobError:
             failed += 1
+    # A speaker whose name isn't in this chapter is a leak from earlier
+    # chapters; the default voice is better than the wrong one.
+    words = text_words(paragraphs)
+    speakers = {i: n for i, n in speakers.items() if grounded(n, words)}
     return speakers, failed
 
 
 async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
     story = await analyse_story(rt, paragraphs, cast)
-    speakers, _ = await analyse_speakers(rt, paragraphs, cast, story["characters"])
+    speakers: dict[int, str] = {}
+    if story["story"]:
+        speakers, _ = await analyse_speakers(rt, paragraphs, cast, story["characters"])
     return {**story, "speakers": speakers}
 
 
@@ -376,13 +419,14 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     result = await analyse(rt, paragraphs, cast)
     await rt.d1.execute(
         "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
-        "characters, speakers, mood_tags, model, prompt_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "characters, speakers, mood_tags, is_story, model, prompt_version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             job.novel_id, job.chapter_number, result["summary"],
             json.dumps(result["characters"], ensure_ascii=False),
             json.dumps({str(k): v for k, v in sorted(result["speakers"].items())},
                        ensure_ascii=False),
-            json.dumps(result["mood_tags"]),
+            json.dumps(result["mood_tags"]), int(result["story"]),
             rt.provider.model, PROMPT_VERSION,
         ],
     )

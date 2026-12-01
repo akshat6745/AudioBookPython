@@ -164,6 +164,11 @@ def main(chapters_path, out_dir):
                    f"{r['summary_words'] and round(r['summary_words'])} | "
                    f"{r['neurons_per_ch']} | {r['sec_per_ch']} |")
     out.append(f"\nSilver speaker labels: {rows[0]['silver_n'] if rows else 0} paragraphs.\n")
+    for key, res in runs.items():
+        non = [f"{b} ch{c} {chapters[(b, c)]['chapter_title'][:30]!r}"
+               for (b, c), r in sorted(res.items()) if r.get("ok") and r.get("story") is False]
+        if non:
+            out.append(f"{key} non-story ({len(non)}): " + "; ".join(non) + "\n")
     out += ["## Speaker agreement", "", "| a | b | same speaker | paragraphs |", "|---|---|---|---|"]
     out += [f"| {a} | {b} | {v:.0%} | {n} |" for a, b, v, n in agree]
     for k, s in summary.items():

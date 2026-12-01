@@ -144,7 +144,8 @@ def test_chapter_insights_are_stored(d1):
     row = _row(d1, 1)
     assert row["summary"] == " ".join(["word"] * 20)
     names = [c["name"] for c in json.loads(row["characters"])]
-    assert names == ["Mara", "Tomas", "Part1 Person"]
+    # "Part1 Person" isn't in the chapter text, so it's dropped.
+    assert names == ["Mara", "Tomas"]
     # Only quoted paragraphs, backend indexes, invalid entries dropped.
     assert json.loads(row["speakers"]) == {"1": "Old Tomas", "3": "Mara"}
     assert json.loads(row["mood_tags"]) == ["rain", "city"]
@@ -171,8 +172,9 @@ def test_no_speaker_call_without_dialogue(d1, _setup):
 
 
 def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
-    monkeypatch.setattr(insights, "PART_CHARS", 170)  # two paragraphs per part
-    _setup[("book", 1)] = [f"Paragraph {i} " + "x" * 60 for i in range(6)]
+    monkeypatch.setattr(insights, "PART_CHARS", 200)  # two paragraphs per part
+    _setup[("book", 1)] = [f"Paragraph {i}: Mara met Tomas and Part{i // 2 + 1} Person. "
+                           + "x" * 40 for i in range(6)]
     p = ScriptedProvider()
     _process(d1, p, 1)
     systems = [c["system"] for c in p.calls]
@@ -186,7 +188,7 @@ def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
 
 def test_dialogue_heavy_chapter_is_split_so_speaker_json_fits(d1, _setup, monkeypatch):
     monkeypatch.setattr(insights, "SPEAKER_PART_LINES", 3)
-    _setup[("book", 1)] = [f'"Line {i}," Mara said.' for i in range(7)]
+    _setup[("book", 1)] = [f'"Line {i}," Mara said to Old Tomas.' for i in range(7)]
     p = ScriptedProvider()
     assert _process(d1, p, 1) == "done"
     calls = [c for c in p.calls if c["system"] == insights.SPEAKER_SYSTEM]
@@ -209,6 +211,46 @@ def test_speaker_failure_keeps_the_summary(d1):
     assert _process(d1, p, 1) == "done"
     row = _row(d1, 1)
     assert row["summary"] and json.loads(row["speakers"]) == {}
+
+
+class _Leaky(ScriptedProvider):
+    """Re-lists earlier cast, invents a label, and names a generic one in the text."""
+
+    async def complete(self, system, user, schema, max_tokens):
+        out, usage = await super().complete(system, user, schema, max_tokens)
+        if system == insights.STORY_SYSTEM:
+            out["characters"] += [{"name": "Irene Adler", "aliases": []},
+                                  {"name": "The narrator", "aliases": []},
+                                  {"name": "The guard", "aliases": []}]
+        if system == insights.SPEAKER_SYSTEM:
+            out["speakers"] = [{"p": 1, "name": "Irene Adler"}, {"p": 3, "name": "Mara"}]
+        return out, usage
+
+
+def test_characters_and_speakers_must_appear_in_the_chapter_text(d1):
+    assert _process(d1, _Leaky(), 1) == "done"
+    row = _row(d1, 1)
+    names = [c["name"] for c in json.loads(row["characters"])]
+    assert "Irene Adler" not in names and "The narrator" not in names
+    assert "The guard" in names  # generic, but the chapter says "the guard"
+    assert json.loads(row["speakers"]) == {"3": "Mara"}
+
+
+class _FrontMatter(ScriptedProvider):
+    async def complete(self, system, user, schema, max_tokens):
+        out, usage = await super().complete(system, user, schema, max_tokens)
+        if system == insights.STORY_SYSTEM:
+            out["story"] = False
+        return out, usage
+
+
+def test_front_matter_gets_no_speaker_call_and_is_flagged(d1):
+    p = _FrontMatter()
+    assert _process(d1, p, 1) == "done"
+    assert [c["system"] for c in p.calls] == [insights.STORY_SYSTEM]
+    row = _row(d1, 1)
+    assert row["is_story"] == 0
+    assert json.loads(row["characters"]) == [] and json.loads(row["speakers"]) == {}
 
 
 def test_known_cast_from_earlier_chapters_is_in_the_prompt(d1):
@@ -278,6 +320,23 @@ def test_recap_returns_up_to_three_chapters_before_the_current_one(d1):
     assert [c["chapterNumber"] for c in out["chapters"]] == [2, 3, 4]
     assert out["chapters"][0]["title"] == "Chapter title 2"
     assert out["currentChapter"] == 5
+
+
+def test_recap_skips_front_matter_and_still_shows_three_chapters(d1):
+    _seed_insights(d1)
+    d1.db.execute("UPDATE chapter_insights SET is_story = 0 WHERE chapter_number IN (3, 4)")
+    d1.db.commit()
+    _set_progress(d1, 6)
+    out = run(ai_api.ai_recap("book", caller=_reader()))
+    assert [c["chapterNumber"] for c in out["chapters"]] == [1, 2, 5]
+
+
+def test_recap_is_empty_when_only_front_matter_came_before(d1):
+    _seed_insights(d1)
+    d1.db.execute("UPDATE chapter_insights SET is_story = 0 WHERE chapter_number < 3")
+    d1.db.commit()
+    _set_progress(d1, 3)
+    assert run(ai_api.ai_recap("book", caller=_reader())).status_code == 204
 
 
 def test_recap_never_mentions_the_current_or_later_chapters(d1):
