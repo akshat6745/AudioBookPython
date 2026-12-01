@@ -1,0 +1,72 @@
+"""Push one of the eval's Kaggle notebooks (all private).
+
+    python push_kernel.py BUILD_DIR cache-vllm
+    python push_kernel.py BUILD_DIR cache-model qwen3-30b-a3b
+    python push_kernel.py BUILD_DIR dry   [KEY=VALUE ...]   # CPU, no internet
+    python push_kernel.py BUILD_DIR gpu   [KEY=VALUE ...]   # GPU, no internet
+
+Only cache notebooks have internet, and they run on CPU (no GPU quota). The
+GPU notebook has no internet, so it cannot spend GPU time downloading.
+KEY=VALUE pairs become env defaults in the pushed script (EVAL_BOOKS=..., ...).
+Env KAGGLE: path to the kaggle CLI (default "kaggle").
+"""
+import json
+import os
+import subprocess
+import sys
+
+USER = "akshataggarwal9812"
+HERE = os.path.dirname(os.path.abspath(__file__))
+DATASET = f"{USER}/audiobook-ai-eval-chapters"
+CACHE_VLLM = f"{USER}/audiobook-cache-vllm"
+
+
+def cache_model_id(key):
+    return f"{USER}/audiobook-cache-{key}"
+
+
+def push(build, slug, code, env, gpu, internet, datasets=(), kernels=()):
+    os.makedirs(build, exist_ok=True)
+    name = slug.split("/")[1]
+    lines = ["import os"] + [f"os.environ.setdefault({k!r}, {v!r})" for k, v in env.items()]
+    src = open(os.path.join(HERE, code), encoding="utf-8").read()
+    open(os.path.join(build, f"{name}.py"), "w").write("\n".join(lines) + "\n" + src)
+    meta = {
+        "id": slug, "title": name, "code_file": f"{name}.py", "language": "python",
+        "kernel_type": "script", "is_private": True, "enable_gpu": gpu,
+        "enable_tpu": False, "enable_internet": internet,
+        "dataset_sources": list(datasets), "kernel_sources": list(kernels),
+        "competition_sources": [], "model_sources": [], "keywords": [],
+    }
+    if gpu:
+        meta["machine_shape"] = "NvidiaTeslaT4"
+    json.dump(meta, open(os.path.join(build, "kernel-metadata.json"), "w"), indent=1)
+    subprocess.run([os.environ.get("KAGGLE", "kaggle"), "kernels", "push", "-p", build], check=True)
+
+
+def main():
+    build, kind, *rest = sys.argv[1:]
+    if kind == "cache-vllm":
+        push(build, CACHE_VLLM, "cache_vllm.py", {}, gpu=False, internet=True)
+    elif kind == "cache-model":
+        key = rest[0]
+        sys.path.insert(0, HERE)
+        from run_eval import MODELS
+        push(build, cache_model_id(key), "cache_model.py",
+             {"CACHE_REPO": MODELS[key][0], "CACHE_DIR": key}, gpu=False, internet=True)
+    elif kind in ("dry", "gpu"):
+        env = dict(kv.split("=", 1) for kv in rest)
+        models = [m for m in env.get("EVAL_MODELS", "").split(",") if m]
+        if not models:
+            sys.exit("EVAL_MODELS=... is required")
+        if kind == "dry":
+            env["EVAL_DRY"] = "1"
+        slug = f"{USER}/audiobook-ai-eval" + ("-dry" if kind == "dry" else "")
+        push(build, slug, "run_eval.py", env, gpu=(kind == "gpu"), internet=False,
+             datasets=[DATASET], kernels=[CACHE_VLLM, *map(cache_model_id, models)])
+    else:
+        sys.exit(f"unknown kind {kind}")
+
+
+if __name__ == "__main__":
+    main()

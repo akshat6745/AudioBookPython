@@ -10,8 +10,14 @@ Outputs (/kaggle/working/out): <model-key>.jsonl (one line per chapter),
 summary.json (per-model totals), <model-key>.log (vLLM server log tail).
 
 Env knobs: EVAL_MODELS (comma keys), EVAL_BOOKS (comma book slugs),
-EVAL_MAX_CHAPTERS (per book, for smoke runs), EVAL_DEADLINE_MIN (minutes from
-script start after which no new chapter starts; in-flight work finishes).
+EVAL_MAX_CHAPTERS (per book), EVAL_ANALYSIS_MIN (minutes of analysis, counted
+from when the model is serving), EVAL_TOTAL_MIN (hard cap from script start;
+no new chapter after it minus a drain margin), EVAL_DRY=1 (CPU dry run: prove
+the offline install, the model files and the data path with a fake model).
+
+Zero GPU waste: vLLM installs offline from the wheels cache notebook and the
+model loads from the weights cache notebook (both built on CPU). Nothing is
+downloaded here; a missing cache stops the run at once.
 
 Speed: the story call is the only chain (its characters feed the next
 chapter's cast); each chapter's speaker calls run in the background, and all
@@ -28,6 +34,7 @@ import types
 
 # ── Models ───────────────────────────────────────────────────────────────────
 # key -> (HF repo, extra vllm args, Workers AI rates (neurons per M in, out) or None)
+# A model's cache notebook saves it under /kaggle/working/<key>.
 MODELS = {
     # Same weights as @cf/meta/llama-3.1-8b-instruct(-fp8-fast); ungated mirror.
     "llama31-8b": ("unsloth/Meta-Llama-3.1-8B-Instruct", [], (4119, 34868)),
@@ -40,17 +47,42 @@ MODELS = {
 }
 ORDER = ["llama31-8b", "qwen25-14b", "qwen3-30b-a3b", "granite4-micro"]
 
-IN_DIR = next(iter(glob.glob("/kaggle/input/**/chapters.jsonl", recursive=True)), "chapters.jsonl")
+INPUT = os.environ.get("EVAL_INPUT_ROOT", "/kaggle/input")
+IN_DIR = next(iter(glob.glob(f"{INPUT}/**/chapters.jsonl", recursive=True)), "chapters.jsonl")
 IN_DIR = os.path.dirname(os.path.abspath(IN_DIR))
-OUT = "/kaggle/working/out" if os.path.isdir("/kaggle/working") else "out"
+OUT = os.environ.get("EVAL_OUT") or ("/kaggle/working/out" if os.path.isdir("/kaggle/working") else "out")
 PORT = 8000
 T0 = time.time()
-DEADLINE = float(os.environ.get("EVAL_DEADLINE_MIN", "0")) * 60
+ANALYSIS = float(os.environ.get("EVAL_ANALYSIS_MIN", "0")) * 60
+TOTAL = float(os.environ.get("EVAL_TOTAL_MIN", "0")) * 60
+DRAIN = 240  # in-flight speaker calls, server shutdown, output save
+DRY = os.environ.get("EVAL_DRY") == "1"
+STOP_AT = None  # set once the model serves
+
+
+def hard_stop_at():
+    return T0 + TOTAL - DRAIN if TOTAL else None
 
 
 def past_deadline():
-    return DEADLINE and time.time() - T0 > DEADLINE
+    limits = [t for t in (STOP_AT, hard_stop_at()) if t]
+    return bool(limits) and time.time() > min(limits)
+
+
 MAX_LEN = 12288
+
+
+def find_cache(marker_glob):
+    hits = sorted(glob.glob(f"{INPUT}/**/{marker_glob}", recursive=True))
+    return os.path.dirname(hits[0]) if hits else None
+
+
+def wheels_dir():
+    return find_cache("wheels/CACHE_INFO.json")
+
+
+def model_dir(key):
+    return find_cache(f"{key}/CACHE_INFO.json")
 
 
 def sh(cmd):
@@ -168,21 +200,24 @@ async def run_book(ins, rt, chapters, sink, skipped):
     await asyncio.gather(*pending)
 
 
-def start_server(repo, extra, log_path):
+def start_server(path, extra, log_path):
     import torch
     tp = max(1, torch.cuda.device_count())
-    cmd = ["vllm", "serve", repo, "--port", str(PORT), "--dtype", "half",
+    cmd = ["vllm", "serve", path, "--port", str(PORT), "--dtype", "half",
            "--tensor-parallel-size", str(tp), "--max-model-len", str(MAX_LEN),
            "--gpu-memory-utilization", "0.90", "--max-num-seqs", "32",
            "--served-model-name", "m", *extra]
     print("+", " ".join(cmd), flush=True)
     log = open(log_path, "w")
-    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
 
 
 def wait_ready(proc, timeout=1800):
     import httpx
     t = time.time()
+    if hard_stop_at():
+        timeout = min(timeout, hard_stop_at() - t)
     while time.time() - t < timeout:
         if proc.poll() is not None:
             return False
@@ -205,18 +240,21 @@ def stop_server(proc):
 
 
 async def eval_model(ins, key, books):
+    global STOP_AT
     import httpx
     repo, extra, rates = MODELS[key]
     os.makedirs(OUT, exist_ok=True)
     log_path = f"{OUT}/{key}.log"
-    proc = start_server(repo, extra, log_path)
+    proc = start_server(model_dir(key), extra, log_path)
     t0 = time.time()
     summary = {"model": key, "repo": repo}
     try:
         if not wait_ready(proc):
-            summary["error"] = "server failed to start (see log)"
+            summary["error"] = "server failed to start in time (see log)"
             return summary
         summary["load_seconds"] = round(time.time() - t0, 1)
+        if ANALYSIS:
+            STOP_AT = time.time() + ANALYSIS
         t1 = time.time()
         skipped = {}
         limits = httpx.Limits(max_connections=64, max_keepalive_connections=64)
@@ -247,12 +285,60 @@ async def eval_model(ins, key, books):
         open(log_path, "w").write("\n".join(lines[-200:]))
 
 
-def main():
-    sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
+class FakeRuntime(Runtime):
+    """Dry run: answers like a model, instantly, so the data path is exercised."""
+
+    def __init__(self):
+        super().__init__(None, "fake")
+
+    async def complete(self, system, user, schema, max_tokens):
+        import re
+        self.calls += 1
+        props = schema["properties"]
+        if "speakers" in props:
+            idx = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
+            return {"speakers": [{"p": i, "name": "Holmes"} for i in idx]}
+        if "characters" in props:
+            return {"summary": "Something happened.", "mood_tags": ["night"], "story": True,
+                    "characters": [{"name": "Holmes", "aliases": []}]}
+        return {"summary": "Combined."}
+
+
+def check_caches(keys):
+    """Stop at once (seconds, not minutes) if anything would need a download."""
+    wd = wheels_dir()
+    problems = []
+    if wd is None:
+        problems.append("wheels cache not attached")
+    else:
+        info = json.load(open(os.path.join(wd, "CACHE_INFO.json")))
+        here = f"{sys.version_info.major}.{sys.version_info.minor}"
+        if info["python"] != here:
+            problems.append(f"wheels built for Python {info['python']}, this is {here}")
+    for k in keys:
+        if model_dir(k) is None:
+            problems.append(f"model cache for {k} not attached")
+    if problems:
+        print("STOP: " + "; ".join(problems), flush=True)
+        sys.exit(1)
+    return wd
+
+
+def install_offline(wd):
     try:
         import vllm  # noqa: F401
+        return
     except ImportError:
-        sh("pip install -q vllm 2>&1 | tail -3")
+        pass
+    sh(f"pip install -q --no-index --find-links {wd} vllm 2>&1 | grep -v -i 'incompatible' | tail -3")
+
+
+def main():
+    keys = [k for k in os.environ.get("EVAL_MODELS", ",".join(ORDER)).split(",") if k]
+    wd = check_caches(keys)
+    if not DRY:
+        sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
+    install_offline(wd)
     print(f"setup {time.time() - T0:.0f}s", flush=True)
     ins = load_insights()
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
@@ -268,15 +354,43 @@ def main():
         if cap:
             books[b] = books[b][:cap]
     print({b: len(v) for b, v in books.items()}, flush=True)
-
-    keys = [k for k in os.environ.get("EVAL_MODELS", ",".join(ORDER)).split(",") if k]
-    results = []
     os.makedirs(OUT, exist_ok=True)
+
+    if DRY:
+        dry_run(ins, keys, books)
+        return
+
+    results = []
     for key in keys:
         print(f"== {key}", flush=True)
         results.append(asyncio.run(eval_model(ins, key, books)))
         print(json.dumps(results[-1]), flush=True)
         json.dump(results, open(f"{OUT}/summary.json", "w"), indent=1)
+
+
+def dry_run(ins, keys, books):
+    """Everything the GPU run does except serving the model."""
+    import vllm
+    from transformers import AutoConfig, AutoTokenizer
+    report = {"vllm": vllm.__version__, "setup_seconds": round(time.time() - T0)}
+    for k in keys:
+        d = model_dir(k)
+        AutoConfig.from_pretrained(d, local_files_only=True)
+        tok = AutoTokenizer.from_pretrained(d, local_files_only=True)
+        weights = glob.glob(os.path.join(d, "*.safetensors"))
+        report[k] = {"dir": d, "safetensors": len(weights),
+                     "chat_template": bool(tok.chat_template)}
+    rt = FakeRuntime()
+    small = {b: v[:2] for b, v in books.items()}
+    skipped = {}
+    with open(f"{OUT}/dry.jsonl", "w", encoding="utf-8") as sink:
+        async def go():
+            await asyncio.gather(*(run_book(ins, rt, ch, sink, skipped) for ch in small.values()))
+        asyncio.run(go())
+    done = [json.loads(l) for l in open(f"{OUT}/dry.jsonl", encoding="utf-8")]
+    report.update(chapters=len(done), ok=sum(r["ok"] for r in done), calls=rt.calls)
+    print("DRY RUN OK " + json.dumps(report), flush=True)
+    json.dump(report, open(f"{OUT}/dry_report.json", "w"), indent=1)
 
 
 if __name__ == "__main__":
