@@ -57,9 +57,16 @@ def extract_chapters_from_toc(book) -> List[Dict]:
     
     # Flatten the TOC structure
     toc_entries = flatten_toc(toc)
+
+    # A TOC entry often points at the first of several files (a novella split
+    # into part0006..part0010). Each entry therefore also takes the following
+    # spine files, up to the file where the next entry starts.
+    spine_items = _spine_documents(book)
+    spine_pos = {it.file_name: i for i, it in enumerate(spine_items)}
+    starts = [_spine_index(spine_pos, getattr(e, 'href', None)) for e in toc_entries]
     
     # Process each TOC entry
-    for entry in toc_entries:
+    for entry_index, entry in enumerate(toc_entries):
         try:
             # Get the title
             title = entry.title.strip() if hasattr(entry, 'title') else f"Chapter {chapter_number}"
@@ -96,6 +103,11 @@ def extract_chapters_from_toc(book) -> List[Dict]:
             
             # Extract content
             content = extract_content_from_soup(soup, anchor)
+            for extra in _continuation_items(spine_items, starts, entry_index):
+                extra_soup = BeautifulSoup(extra.content, 'html.parser')
+                for tag in extra_soup(['script', 'style', 'nav', 'header', 'footer']):
+                    tag.decompose()
+                content.extend(extract_content_from_soup(extra_soup))
             
             if content and len(''.join(content).strip()) > 50:  # Only add if there's substantial content
                 chapters.append({
@@ -115,6 +127,42 @@ def extract_chapters_from_toc(book) -> List[Dict]:
         chapters = fallback_file_based_extraction(book)
     
     return chapters
+
+def _spine_documents(book) -> List:
+    """Document items in reading (spine) order."""
+    items = []
+    for item_id, *_ in book.spine:
+        item = book.get_item_with_id(item_id)
+        if item is not None and item.get_type() == ebooklib.ITEM_DOCUMENT:
+            items.append(item)
+    return items
+
+
+def _spine_index(spine_pos: Dict[str, int], href: Optional[str]) -> Optional[int]:
+    if not href:
+        return None
+    file_name = href.split('#')[0]
+    if file_name in spine_pos:
+        return spine_pos[file_name]
+    for name, i in spine_pos.items():
+        if name.endswith(file_name):
+            return i
+    return None
+
+
+def _continuation_items(spine_items: List, starts: List[Optional[int]], k: int) -> List:
+    """Spine files after entry k's own file, up to the next file any entry starts in.
+
+    Nothing when entry k isn't in the spine, or when a later entry starts in
+    the same file (anchors within one file: the last of them continues). The
+    entry that starts last runs to the end of the spine.
+    """
+    start = starts[k]
+    if start is None or start in starts[k + 1:]:
+        return []
+    end = min((s for s in starts if s is not None and s > start), default=len(spine_items))
+    return spine_items[start + 1:end]
+
 
 def flatten_toc(toc, result=None) -> List:
     """
