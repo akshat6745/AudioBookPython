@@ -101,8 +101,10 @@ def extract_chapters_from_toc(book) -> List[Dict]:
             if '#' in href:
                 anchor = href.split('#')[1]
             
-            # Extract content
-            content = extract_content_from_soup(soup, anchor)
+            # Extract content, stopping where the next entry starts when it
+            # is an anchor in this same file.
+            stop_anchor = _next_anchor_in_file(toc_entries, entry_index, file_name)
+            content = extract_content_from_soup(soup, anchor, stop_anchor)
             for extra in _continuation_items(spine_items, starts, entry_index):
                 extra_soup = BeautifulSoup(extra.content, 'html.parser')
                 for tag in extra_soup(['script', 'style', 'nav', 'header', 'footer']):
@@ -148,6 +150,51 @@ def _spine_index(spine_pos: Dict[str, int], href: Optional[str]) -> Optional[int
         if name.endswith(file_name):
             return i
     return None
+
+
+def _next_anchor_in_file(toc_entries: List, k: int, file_name: str) -> Optional[str]:
+    """The anchor of the next TOC entry when it points into the same file."""
+    for nxt in toc_entries[k + 1:]:
+        href = getattr(nxt, 'href', None)
+        if not href:
+            continue
+        name, _, anchor = href.partition('#')
+        if name == file_name or name.endswith(file_name) or file_name.endswith(name):
+            return anchor or None
+        return None
+    return None
+
+
+def _find_anchor(soup: BeautifulSoup, anchor: Optional[str]):
+    if not anchor:
+        return None
+    return soup.find(id=anchor) or soup.find('a', {'name': anchor})
+
+
+def _child_containing(container, element):
+    """The direct child of `container` that is or contains `element`."""
+    node = element
+    while node is not None and node.parent is not container:
+        node = node.parent
+    return node
+
+
+_BLOCK_NAMES = {'p', 'div', 'section', 'article', 'aside', 'blockquote',
+                'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'table', 'ul', 'ol'}
+
+
+def _blocks_from(start, body) -> List:
+    """`start`'s block, then everything after it in document order."""
+    node = start
+    while (node.parent is not None and node.parent is not body
+           and getattr(node, 'name', None) not in _BLOCK_NAMES):
+        node = node.parent
+    out = [node]
+    cur = node
+    while cur is not None and cur is not body:
+        out.extend(cur.next_siblings)
+        cur = cur.parent
+    return [c for c in out if not (isinstance(c, NavigableString) and not str(c).strip())]
 
 
 def _continuation_items(spine_items: List, starts: List[Optional[int]], k: int) -> List:
@@ -242,27 +289,43 @@ def extract_chapter_title(soup: BeautifulSoup) -> str:
     
     return ""
 
-def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None) -> List[str]:
+def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
+                              stop_anchor: Optional[str] = None) -> List[str]:
     """
     Extract content from the soup.
-    If an anchor is provided, start extraction from that element.
+    With `anchor`, start at the block holding that element; with
+    `stop_anchor`, stop before the block holding that one (the next chapter
+    in the same file). Without anchors, take the whole body.
     """
-    # If there's an anchor, find the starting element
-    start_element = None
-    if anchor:
-        start_element = soup.find(id=anchor) or soup.find('a', {'name': anchor})
-    
-    # Get the container to extract from
-    if start_element:
-        # Extract from the anchor point onwards
-        container = start_element.parent if start_element.parent else soup
-    else:
-        # Extract from body or the whole soup
-        container = soup.find('body') or soup
-    
-    # Get children while filtering out NavigableStrings that are just whitespace
-    children = [c for c in container.children if not (isinstance(c, NavigableString) and not str(c).strip())]
-    
+    body = soup.find('body') or soup
+    start = _find_anchor(soup, anchor)
+    stop = _find_anchor(soup, stop_anchor) if start is not None else None
+    if start is not None and stop is None:
+        # Last entry in the file: its own block and everything after it, at
+        # every nesting level (not the wrapper around earlier entries).
+        return extract_content_from_elements(_blocks_from(start, body))
+
+    container = body
+    if start is not None and stop is not None:
+        # Descend while both anchors sit inside the same wrapper element.
+        while True:
+            a = _child_containing(container, start)
+            b = _child_containing(container, stop)
+            if a is None or a is not b or a is start or a is stop or not hasattr(a, 'children'):
+                break
+            container = a
+
+    children = [c for c in container.children
+                if not (isinstance(c, NavigableString) and not str(c).strip())]
+    if start is not None:
+        first = _child_containing(container, start)
+        if first is not None and first in children:
+            children = children[children.index(first):]
+        if stop is not None:
+            last = _child_containing(container, stop)
+            if last is not None and last in children:
+                children = children[:children.index(last)]
+
     return extract_content_from_elements(children)
 
 def extract_content_from_elements(elements) -> List[str]:

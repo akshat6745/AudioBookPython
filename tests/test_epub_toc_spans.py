@@ -74,9 +74,9 @@ def test_entries_sharing_a_file_take_no_extra_files():
     pages = [_page("p1", f"Alpha {LONG}", f"Beta {LONG}"), _page("p2", "Tail")]
     toc = [epub.Link("p1.xhtml#alpha", "Alpha", "a"), epub.Link("p1.xhtml#beta", "Beta", "b")]
     got = _chapters(_build(pages, toc))
-    # First entry stops at the shared file; the last one runs on to the end.
-    assert "Tail" not in got[0][1]
-    assert got[1][1][-1] == "Tail"
+    # Each stops at the next anchor; the last one runs on to the end.
+    assert got[0][1] == [f"Alpha {LONG}"]
+    assert got[1][1] == [f"Beta {LONG}", "Tail"]
 
 
 def test_out_of_order_toc_does_not_duplicate_text():
@@ -85,3 +85,32 @@ def test_out_of_order_toc_does_not_duplicate_text():
     got = dict(_chapters(_build(pages, toc)))
     assert got["Beta"] == [f"Beta {LONG}"]
     assert got["Alpha"] == [f"Alpha {LONG}", "Alpha two"]
+
+
+def _raw(name, html):
+    item = epub.EpubHtml(title=name, file_name=f"{name}.xhtml", lang="en")
+    item.content = f"<html><body>{html}</body></html>"
+    return item
+
+
+def test_anchored_chapters_in_one_file_stop_at_the_next_anchor():
+    # Gutenberg style: headings straight under <body>.
+    page = _raw("p1", f'<h2 id="c1">One</h2><p>First {LONG}</p>'
+                      f'<h2 id="c2">Two</h2><p>Second {LONG}</p>'
+                      f'<h2 id="c3">Three</h2><p>Third {LONG}</p>')
+    toc = [epub.Link("p1.xhtml#c1", "One", "1"), epub.Link("p1.xhtml#c2", "Two", "2"),
+           epub.Link("p1.xhtml#c3", "Three", "3")]
+    got = dict(_chapters(_build([page], toc)))
+    assert got["One"] == ["One", f"First {LONG}"]
+    assert got["Two"] == ["Two", f"Second {LONG}"]
+    assert got["Three"] == ["Three", f"Third {LONG}"]
+
+
+def test_last_anchor_inside_a_wrapper_does_not_take_earlier_parts():
+    # Nested TOC: a story wrapper div holding parts I and II.
+    page = _raw("p1", f'<div><h2 id="s">A Story</h2><h3 id="i">I.</h3><p>Part one {LONG}</p>'
+                      f'<h3 id="ii">II.</h3><p>Part two {LONG}</p></div><p>After {LONG}</p>')
+    toc = [epub.Link("p1.xhtml#i", "I.", "1"), epub.Link("p1.xhtml#ii", "II.", "2")]
+    got = dict(_chapters(_build([page], toc)))
+    assert got["I."] == ["I.", f"Part one {LONG}"]
+    assert got["II."] == ["II.", f"Part two {LONG}", f"After {LONG}"]
