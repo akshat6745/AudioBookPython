@@ -10,7 +10,12 @@ Outputs (/kaggle/working/out): <model-key>.jsonl (one line per chapter),
 summary.json (per-model totals), <model-key>.log (vLLM server log tail).
 
 Env knobs: EVAL_MODELS (comma keys), EVAL_BOOKS (comma book slugs),
-EVAL_MAX_CHAPTERS (per book, for smoke runs).
+EVAL_MAX_CHAPTERS (per book, for smoke runs), EVAL_DEADLINE_MIN (minutes from
+script start after which no new chapter starts; in-flight work finishes).
+
+Speed: the story call is the only chain (its characters feed the next
+chapter's cast); each chapter's speaker calls run in the background, and all
+books run at once, so vLLM batches many requests.
 """
 import asyncio
 import glob
@@ -39,6 +44,12 @@ IN_DIR = next(iter(glob.glob("/kaggle/input/**/chapters.jsonl", recursive=True))
 IN_DIR = os.path.dirname(os.path.abspath(IN_DIR))
 OUT = "/kaggle/working/out" if os.path.isdir("/kaggle/working") else "out"
 PORT = 8000
+T0 = time.time()
+DEADLINE = float(os.environ.get("EVAL_DEADLINE_MIN", "0")) * 60
+
+
+def past_deadline():
+    return DEADLINE and time.time() - T0 > DEADLINE
 MAX_LEN = 12288
 
 
@@ -117,24 +128,40 @@ class Runtime:
         return out
 
 
-async def run_book(ins, rt, chapters, sink):
+async def run_book(ins, rt, chapters, sink, skipped):
     cast_groups = []
+    pending = []
+
+    async def finish(rec, paragraphs, cast, story, t):
+        try:
+            speakers, failed = await ins.analyse_speakers(rt, paragraphs, cast, story["characters"])
+            rec.update(speakers={str(k): v for k, v in sorted(speakers.items())},
+                       speaker_parts_failed=failed)
+        except Exception as e:
+            rec.update(speakers={}, speaker_error=f"{type(e).__name__}: {e}"[:300])
+        rec["seconds"] = round(time.time() - t, 1)
+        sink.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        sink.flush()
+
     for c in chapters:
+        if past_deadline():
+            skipped[c["book"]] = skipped.get(c["book"], 0) + 1
+            continue
         cast = ins.merge_characters(cast_groups)
         t = time.time()
         rec = {"book": c["book"], "chapter": c["chapter"], "chapter_title": c["chapter_title"]}
         try:
-            res = await ins.analyse(rt, c["paragraphs"], cast)
-            cast_groups.append(res["characters"])
-            rec.update(ok=True, summary=res["summary"], characters=res["characters"],
-                       mood_tags=res["mood_tags"],
-                       speakers={str(k): v for k, v in sorted(res["speakers"].items())})
+            story = await ins.analyse_story(rt, c["paragraphs"], cast)
         except Exception as e:  # keep going; failures are part of the score
-            rec.update(ok=False, error=f"{type(e).__name__}: {e}"[:300])
-        rec["seconds"] = round(time.time() - t, 1)
-        sink.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        sink.flush()
-        print(f"  {c['book']} ch{c['chapter']} ok={rec['ok']} {rec['seconds']}s", flush=True)
+            rec.update(ok=False, error=f"{type(e).__name__}: {e}"[:300],
+                       seconds=round(time.time() - t, 1))
+            sink.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            continue
+        cast_groups.append(story["characters"])
+        rec.update(ok=True, **story)
+        pending.append(asyncio.create_task(finish(rec, c["paragraphs"], cast, story, t)))
+        print(f"  {c['book']} ch{c['chapter']} story {round(time.time() - t, 1)}s", flush=True)
+    await asyncio.gather(*pending)
 
 
 def start_server(repo, extra, log_path):
@@ -142,7 +169,7 @@ def start_server(repo, extra, log_path):
     tp = max(1, torch.cuda.device_count())
     cmd = ["vllm", "serve", repo, "--port", str(PORT), "--dtype", "half",
            "--tensor-parallel-size", str(tp), "--max-model-len", str(MAX_LEN),
-           "--gpu-memory-utilization", "0.90", "--max-num-seqs", "16",
+           "--gpu-memory-utilization", "0.90", "--max-num-seqs", "32",
            "--served-model-name", "m", *extra]
     print("+", " ".join(cmd), flush=True)
     log = open(log_path, "w")
@@ -187,11 +214,15 @@ async def eval_model(ins, key, books):
             return summary
         summary["load_seconds"] = round(time.time() - t0, 1)
         t1 = time.time()
-        async with httpx.AsyncClient(timeout=600) as http:
+        skipped = {}
+        limits = httpx.Limits(max_connections=64, max_keepalive_connections=64)
+        async with httpx.AsyncClient(timeout=300, limits=limits) as http:
             rt = Runtime(http, "m")
             with open(f"{OUT}/{key}.jsonl", "w", encoding="utf-8") as sink:
-                await asyncio.gather(*(run_book(ins, rt, ch, sink) for ch in books.values()))
-        n = sum(len(v) for v in books.values())
+                await asyncio.gather(*(run_book(ins, rt, ch, sink, skipped)
+                                       for ch in books.values()))
+        n = sum(len(v) for v in books.values()) - sum(skipped.values())
+        summary["skipped_after_deadline"] = skipped
         summary.update(
             chapters=n, run_seconds=round(time.time() - t1, 1),
             calls=rt.calls, invalid_json=rt.invalid,
@@ -214,7 +245,11 @@ async def eval_model(ins, key, books):
 
 def main():
     sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
-    sh("pip install -q vllm 2>&1 | tail -3")
+    try:
+        import vllm  # noqa: F401
+    except ImportError:
+        sh("pip install -q vllm 2>&1 | tail -3")
+    print(f"setup {time.time() - T0:.0f}s", flush=True)
     ins = load_insights()
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
     want_books = [b for b in os.environ.get("EVAL_BOOKS", "").split(",") if b]

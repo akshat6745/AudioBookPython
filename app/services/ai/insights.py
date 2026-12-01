@@ -39,6 +39,11 @@ MOODS = (
 # leaves room for the instructions, the cast list and the answer.
 PART_CHARS = 20_000
 SPEAKER_PART_CHARS = 16_000
+# Each answer entry costs ~25 tokens of (pretty-printed) JSON; more lines than
+# this per call overflow max_tokens and truncate the JSON.
+SPEAKER_PART_LINES = 24
+SPEAKER_TOKENS_PER_LINE = 35
+STORY_MAX_TOKENS = 1000
 CONTEXT_CHARS = 200
 MAX_CAST_IN_PROMPT = 60
 SUMMARY_MAX_WORDS = 80
@@ -183,14 +188,15 @@ def validate_summary(out: dict) -> str:
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
-def split_parts(items: list[str], limit: int) -> list[list[int]]:
-    """Group item indexes into consecutive parts of at most `limit` chars."""
+def split_parts(items: list[str], limit: int, max_items: int | None = None) -> list[list[int]]:
+    """Group item indexes into consecutive parts of at most `limit` chars
+    (and at most `max_items` items)."""
     parts: list[list[int]] = []
     cur: list[int] = []
     size = 0
     for i, text in enumerate(items):
         n = len(text) + 8
-        if cur and size + n > limit:
+        if cur and (size + n > limit or (max_items and len(cur) >= max_items)):
             parts.append(cur)
             cur, size = [], 0
         cur.append(i)
@@ -287,18 +293,21 @@ load_paragraphs: Callable[[Any, Job], Awaitable[list[str]]] = _load_paragraphs
 
 # ── The job handler ───────────────────────────────────────────────────────────
 
-async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
+async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
+    """Summary, characters and moods. Parts of a long chapter run concurrently."""
     cast_line = _cast_line(cast)
-
     parts = split_parts(paragraphs, PART_CHARS)
-    stories = []
-    for n, part in enumerate(parts, 1):
+
+    def prompt(n: int, part: list[int]) -> str:
         label = f"Part {n} of {len(parts)} of the chapter." if len(parts) > 1 else "The chapter."
         text = "\n\n".join(paragraphs[i] for i in part)
-        stories.append(await _call_validated(
-            rt, STORY_SYSTEM, f"{cast_line}\n\n{label}\n\n{text}", STORY_SCHEMA, 700,
-            validate_story,
-        ))
+        return f"{cast_line}\n\n{label}\n\n{text}"
+
+    stories = await asyncio.gather(*(
+        _call_validated(rt, STORY_SYSTEM, prompt(n, part), STORY_SCHEMA,
+                        STORY_MAX_TOKENS, validate_story)
+        for n, part in enumerate(parts, 1)
+    ))
     if len(stories) == 1:
         summary = stories[0]["summary"]
     else:
@@ -316,28 +325,47 @@ async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dic
     moods: list[str] = []
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]
+    return {"summary": summary, "characters": characters, "mood_tags": moods[:3]}
 
+
+async def analyse_speakers(
+    rt: AIRuntime, paragraphs: list[str], cast: list[dict], characters: list[dict],
+) -> tuple[dict[int, str], int]:
+    """Who speaks each quoted paragraph. Returns (speakers, parts that failed).
+
+    A part whose output stays invalid after the retry is skipped: missing
+    speakers fall back to the default voice, which beats losing the chapter.
+    """
     quoted = [i for i, p in enumerate(paragraphs) if _QUOTE.search(p)]
     speakers: dict[int, str] = {}
-    if quoted:
-        speaker_cast = _cast_line(merge_characters([cast, characters]))
-        blocks = []
-        for i in quoted:
-            ctx = ""
-            if i > 0 and (i - 1) not in quoted:
-                ctx = f"(context: {paragraphs[i - 1][-CONTEXT_CHARS:]})\n"
-            blocks.append(f"{ctx}[{i}] {paragraphs[i]}")
-        for part in split_parts(blocks, SPEAKER_PART_CHARS):
-            allowed = {quoted[j] for j in part}
-            text = "\n\n".join(blocks[j] for j in part)
+    failed = 0
+    if not quoted:
+        return speakers, failed
+    speaker_cast = _cast_line(merge_characters([cast, characters]))
+    blocks = []
+    for i in quoted:
+        ctx = ""
+        if i > 0 and (i - 1) not in quoted:
+            ctx = f"(context: {paragraphs[i - 1][-CONTEXT_CHARS:]})\n"
+        blocks.append(f"{ctx}[{i}] {paragraphs[i]}")
+    for part in split_parts(blocks, SPEAKER_PART_CHARS, SPEAKER_PART_LINES):
+        allowed = {quoted[j] for j in part}
+        text = "\n\n".join(blocks[j] for j in part)
+        try:
             speakers.update(await _call_validated(
                 rt, SPEAKER_SYSTEM, f"{speaker_cast}\n\n{text}", SPEAKER_SCHEMA,
-                min(1500, 40 * len(part) + 100),
+                min(1500, SPEAKER_TOKENS_PER_LINE * len(part) + 100),
                 lambda out, allowed=allowed: validate_speakers(out, allowed),
             ))
+        except PermanentJobError:
+            failed += 1
+    return speakers, failed
 
-    return {"summary": summary, "characters": characters,
-            "speakers": speakers, "mood_tags": moods[:3]}
+
+async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
+    story = await analyse_story(rt, paragraphs, cast)
+    speakers, _ = await analyse_speakers(rt, paragraphs, cast, story["characters"])
+    return {**story, "speakers": speakers}
 
 
 async def process_chapter(rt: AIRuntime, job: Job) -> None:

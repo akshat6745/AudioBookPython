@@ -184,6 +184,33 @@ def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
     assert names == ["Mara", "Tomas", "Part1 Person", "Part2 Person", "Part3 Person"]
 
 
+def test_dialogue_heavy_chapter_is_split_so_speaker_json_fits(d1, _setup, monkeypatch):
+    monkeypatch.setattr(insights, "SPEAKER_PART_LINES", 3)
+    _setup[("book", 1)] = [f'"Line {i}," Mara said.' for i in range(7)]
+    p = ScriptedProvider()
+    assert _process(d1, p, 1) == "done"
+    calls = [c for c in p.calls if c["system"] == insights.SPEAKER_SYSTEM]
+    assert [c["user"].count("\n[") + c["user"].startswith("[") for c in calls] == [3, 3, 1]
+    assert [c["max_tokens"] for c in calls] == [
+        insights.SPEAKER_TOKENS_PER_LINE * n + 100 for n in (3, 3, 1)]
+    assert len(json.loads(_row(d1, 1)["speakers"])) == 7
+
+
+class _BadSpeakers(ScriptedProvider):
+    async def complete(self, system, user, schema, max_tokens):
+        if system == insights.SPEAKER_SYSTEM:
+            self.calls.append({"system": system, "user": user, "max_tokens": max_tokens})
+            return {"nonsense": True}, Usage(self.name, 100)  # e.g. truncated JSON
+        return await super().complete(system, user, schema, max_tokens)
+
+
+def test_speaker_failure_keeps_the_summary(d1):
+    p = _BadSpeakers()
+    assert _process(d1, p, 1) == "done"
+    row = _row(d1, 1)
+    assert row["summary"] and json.loads(row["speakers"]) == {}
+
+
 def test_known_cast_from_earlier_chapters_is_in_the_prompt(d1):
     p = ScriptedProvider()
     _process(d1, p, 1)
