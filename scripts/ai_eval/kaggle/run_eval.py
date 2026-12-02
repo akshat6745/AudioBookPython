@@ -337,8 +337,16 @@ def check_caches(keys):
     return wd
 
 
+IMAGE_TORCH = None
+
+
 def install_offline(wd):
     """uv, then vLLM, from the attached wheels only. Returns seconds taken."""
+    global IMAGE_TORCH
+    r = subprocess.run([sys.executable, "-c", "import torch; print(torch.__version__)"],
+                       capture_output=True, text=True)
+    IMAGE_TORCH = r.stdout.strip() or "none"
+    print(f"image torch {IMAGE_TORCH}", flush=True)
     t = time.time()
     sh(f"pip install -q --no-index --find-links {wd} uv")
     sh(f"uv pip install --system --quiet --no-index --find-links {wd} vllm==0.34.0 2>&1 | tail -3")
@@ -388,11 +396,15 @@ def dry_run(ins, keys, books, install_seconds):
     from transformers import AutoConfig, AutoTokenizer
     import_seconds = round(time.time() - t)
     t = time.time()
-    cli = subprocess.run(["vllm", "--version"], capture_output=True, text=True, timeout=300)
+    # `vllm --version` needs a GPU to infer the device; on CPU check the CLI
+    # entry point imports instead.
+    cli = subprocess.run([sys.executable, "-c", "from vllm.entrypoints.cli.main import main"],
+                         capture_output=True, text=True, timeout=300)
     report = {"vllm": vllm.__version__, "torch": torch.__version__,
               "install_seconds": install_seconds, "import_seconds": import_seconds,
               "cli_seconds": round(time.time() - t), "setup_seconds": round(time.time() - T0),
-              "vllm_cli": (cli.stdout.strip() or cli.stderr.strip())[-120:]}
+              "vllm_cli": "ok" if cli.returncode == 0 else cli.stderr.strip()[-200:],
+              "image_torch_before_install": IMAGE_TORCH}
     if cli.returncode or vllm.__version__ != "0.34.0":
         print("DRY RUN FAILED " + json.dumps(report), flush=True)
         sys.exit(1)
