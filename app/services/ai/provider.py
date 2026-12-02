@@ -172,7 +172,7 @@ class OpenAICompatChat:
         # token budget thinking and returns an empty or cut-off answer.
         msgs = [{"role": "system", "content": system}, *messages]
         payload = {"model": self.model, "messages": msgs, "max_tokens": max_tokens,
-                   "temperature": 0.3, "stream": False}
+                   "temperature": 0.1, "stream": False}
         http = self._http or httpx.AsyncClient(timeout=120)
         try:
             resp = await http.post(f"{self.base_url}/chat/completions", json=payload)
@@ -203,3 +203,41 @@ def get_chat_provider() -> Optional[ChatProvider]:
     if not settings.AI_CHAT_URL:
         return None
     return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL)
+
+
+class OpenAICompatEmbed:
+    """Embeddings from the same OpenAI-compatible server (Ollama /v1/embeddings).
+    Vectors are cut to `dims` (Matryoshka-trained models keep quality) and
+    normalised, so a dot product is the cosine similarity."""
+
+    def __init__(self, base_url: str, model: str, dims: int = 256,
+                 http: Optional[httpx.AsyncClient] = None):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self.dims = dims
+        self._http = http
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        http = self._http or httpx.AsyncClient(timeout=120)
+        try:
+            resp = await http.post(f"{self.base_url}/embeddings",
+                                   json={"model": self.model, "input": texts})
+        except httpx.HTTPError as e:
+            raise ProviderError(f"embedding model unreachable: {type(e).__name__}") from e
+        finally:
+            if self._http is None:
+                await http.aclose()
+        if resp.status_code != 200:
+            raise ProviderError(f"embedding model HTTP {resp.status_code}: {resp.text[:200]}")
+        out = []
+        for item in sorted(resp.json()["data"], key=lambda d: d["index"]):
+            v = item["embedding"][: self.dims]
+            norm = sum(x * x for x in v) ** 0.5 or 1.0
+            out.append([x / norm for x in v])
+        return out
+
+
+def get_embed_provider() -> Optional[OpenAICompatEmbed]:
+    if not (settings.AI_CHAT_URL and settings.AI_EMBED_MODEL):
+        return None
+    return OpenAICompatEmbed(settings.AI_CHAT_URL, settings.AI_EMBED_MODEL)

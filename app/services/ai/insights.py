@@ -31,7 +31,7 @@ from app.services.ai.provider import InvalidOutput
 
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
-PROMPT_VERSION = 3  # 2: story flag, grounding; 3: section summaries
+PROMPT_VERSION = 4  # 2: story flag, grounding; 3: section summaries; 4: character facts
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -75,6 +75,7 @@ STORY_SCHEMA = {
                     "aliases": {"type": "array", "items": {"type": "string"}},
                     "role": {"type": "string"},
                     "voice_hint": {"type": "string"},
+                    "facts": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["name"],
             },
@@ -114,7 +115,11 @@ STORY_SYSTEM = (
     "- characters: everyone who appears or is named. name = the fullest name used; "
     "reuse the exact name from the known cast when it is the same person. "
     "aliases = other names or titles used for them. role = a few words. "
-    "voice_hint = a few words on how they would sound (age, gender, manner), or ''.\n"
+    "voice_hint = a few words on how they would sound (age, gender, manner), or ''. "
+    "facts = 0 to 4 short facts this text states about them, each naming the people "
+    "involved: relationships ('Vin's half-brother'), what they did or had done to them "
+    "('beat Vin', 'escaped the Pits of Hathsin'), abilities shown. Only what this text "
+    "says; no guesses.\n"
     f"- mood_tags: 0 to 3 from exactly this list: {', '.join(MOODS)}.\n"
     "- story: false when this text is not part of the story itself: title page, "
     "copyright, contents, dedication, a preface or introduction by someone else, "
@@ -169,6 +174,8 @@ def validate_story(out: dict, n_sections: int = 0) -> dict:
             "aliases": [a for a in (_clean_str(x, 80) for x in aliases) if a][:8],
             "role": _clean_str(c.get("role"), 120),
             "voice_hint": _clean_str(c.get("voice_hint"), 120),
+            "facts": [f for f in (_clean_str(x, 160) for x in (
+                c.get("facts") if isinstance(c.get("facts"), list) else [])) if f][:4],
         })
     moods = out.get("mood_tags")
     if not isinstance(moods, list):
@@ -314,7 +321,7 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
             keys = [c["name"].lower()] + [a.lower() for a in c["aliases"]]
             hit = next((index[k] for k in keys if k in index), None)
             if hit is None:
-                hit = {**c, "aliases": list(c["aliases"])}
+                hit = {**c, "aliases": list(c["aliases"]), "facts": list(c.get("facts", []))}
                 merged.append(hit)
             else:
                 for a in [c["name"]] + c["aliases"]:
@@ -322,6 +329,9 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
                         hit["aliases"].append(a)
                 hit["role"] = hit["role"] or c["role"]
                 hit["voice_hint"] = hit["voice_hint"] or c["voice_hint"]
+                for f in c.get("facts", []):
+                    if f.lower() not in {x.lower() for x in hit.setdefault("facts", [])}:
+                        hit["facts"].append(f)
             for k in [hit["name"].lower()] + [a.lower() for a in hit["aliases"]]:
                 index[k] = hit
     return merged
@@ -427,7 +437,10 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
     if not is_story:
         return {"summary": summary, "characters": [], "mood_tags": [], "story": False,
                 "sections": []}
-    characters = merge_characters([cast, *[s["characters"] for s in stories]])
+    # The known cast supplies names and aliases only: this chapter's row keeps
+    # this chapter's facts (Ask joins them across chapters up to the reader).
+    characters = merge_characters([[{**c, "facts": []} for c in cast],
+                                   *[s["characters"] for s in stories]])
     # Keep only who the model saw in this chapter AND whose name is in its
     # text: models re-list the known cast, and invent labels ("The narrator").
     # The cast from earlier chapters only supplies canonical names and aliases.

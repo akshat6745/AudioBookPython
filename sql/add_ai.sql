@@ -58,14 +58,26 @@ CREATE TABLE IF NOT EXISTS ai_quota (
     PRIMARY KEY (user_id, day)
 );
 
--- Ask the book: full-text index of chapter paragraphs, filled lazily up to
--- the asker's chapter (never past it is needed: retrieval is filtered anyway).
-CREATE VIRTUAL TABLE IF NOT EXISTS chapter_fts USING fts5(
-    novel_id UNINDEXED, chapter_number UNINDEXED, paragraph_index UNINDEXED,
-    text, tokenize='porter');
+-- Ask the book: the story is searched in passages of ~150 words (consecutive
+-- paragraphs of one chapter, start..end inclusive), filled lazily up to the
+-- asker's chapter. Keyword index and embeddings (float32, unit length).
+CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(
+    novel_id UNINDEXED, chapter_number UNINDEXED, start_index UNINDEXED,
+    end_index UNINDEXED, text, tokenize='porter');
 
-CREATE TABLE IF NOT EXISTS chapter_fts_done (
+CREATE TABLE IF NOT EXISTS chunk_vec (
     novel_id        TEXT NOT NULL,
     chapter_number  INTEGER NOT NULL,
-    PRIMARY KEY (novel_id, chapter_number)
+    start_index     INTEGER NOT NULL,
+    end_index       INTEGER NOT NULL,
+    vec             BLOB NOT NULL,
+    PRIMARY KEY (novel_id, chapter_number, start_index)
+);
+
+-- kind: 'fts', or the embedding model's name.
+CREATE TABLE IF NOT EXISTS chunk_done (
+    novel_id        TEXT NOT NULL,
+    chapter_number  INTEGER NOT NULL,
+    kind            TEXT NOT NULL,
+    PRIMARY KEY (novel_id, chapter_number, kind)
 );

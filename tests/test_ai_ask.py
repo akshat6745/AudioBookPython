@@ -49,9 +49,13 @@ def env(monkeypatch):
     for n in TEXT:
         d1.db.execute("INSERT INTO chapters (id, novel_id, chapter_number, title, r2_content_path) "
                       "VALUES (?, 'book', ?, ?, ?)", [f"c{n}", n, f"Chapter {n}", f"k{n}"])
-    cast = {1: [{"name": "Mara", "aliases": [], "role": "a courier"},
-                {"name": "Tomas", "aliases": ["Old Tomas", "old Tomas"], "role": "the gate guard"}],
-            2: [{"name": "Mara", "aliases": [], "role": "courier"}],
+    cast = {1: [{"name": "Mara", "aliases": [], "role": "a courier",
+                 "facts": ["came to Vell in the rain"]},
+                {"name": "Tomas", "aliases": ["Old Tomas", "old Tomas"], "role": "the gate guard",
+                 "facts": ["kept the gate of Vell"]}],
+            2: [{"name": "Mara", "aliases": [], "role": "courier",
+                 "facts": ["hid the letter in her boot"]},
+                {"name": "Ivo", "aliases": [], "role": "a baker"}],
             3: [{"name": "Tomas", "aliases": [], "role": "SECRET king in disguise"}]}
     for n in (1, 2, 3, 4):
         d1.db.execute(
@@ -106,7 +110,7 @@ def test_index_covers_only_chapters_up_to_the_position(env):
     d1, chat = env
     _at(d1, 2, 0)
     _ask("What about the bell?")
-    assert {r["chapter_number"] for r in d1.rows("SELECT chapter_number FROM chapter_fts_done")} == {1, 2}
+    assert {r["chapter_number"] for r in d1.rows("SELECT chapter_number FROM chunk_done WHERE kind = 'fts'")} == {1, 2}
     assert "SECRET" not in _sent(chat)
 
 
@@ -115,7 +119,8 @@ def test_glossary_answers_without_the_model(env):
     _at(d1, 3, 3)
     out = _ask("Who is Tomas?")
     assert out["source"] == "glossary"
-    assert out["answer"] == "Tomas: the gate guard. Also called Old Tomas. First appears in Chapter 1."
+    assert out["answer"] == ("Tomas: the gate guard. kept the gate of Vell. Also called Old Tomas. "
+                             "First appears in Chapter 1.")
     assert chat.calls == [] and d1.rows("SELECT count(*) AS n FROM ai_usage")[0]["n"] == 0
 
 
@@ -229,3 +234,35 @@ def test_passages_stop_at_the_position(env):
     _ask("What did the letter name?")
     assert "It named her sister as the thief." in _sent(chat)
     assert "SECRET" not in _sent(chat)
+
+
+def test_glossary_needs_stored_facts(env):
+    d1, chat = env
+    _at(d1, 3, 3)
+    assert _ask("Who is Ivo?")["source"] == "model"  # role only: too thin to answer alone
+    out = _ask("Who is Mara?")
+    assert out["source"] == "glossary" and "hid the letter in her boot" in out["answer"]
+
+
+def test_chunks_group_short_paragraphs_and_split_long_runs():
+    words = lambda n: " ".join(["w"] * n)  # noqa: E731
+    paras = [words(10)] * 20 + ["", words(400), words(60)]
+    chunks = ask_service.chunk_ranges(paras)
+    assert chunks[0] == (0, 14)  # 15 short paragraphs reach ~150 words
+    assert (21, 21) in chunks    # a very long paragraph stands alone
+    covered = [i for a, b in chunks for i in range(a, b + 1) if paras[i]]
+    assert covered == [i for i, p in enumerate(paras) if p]  # every paragraph, once
+
+
+def test_follow_up_is_searched_with_the_previous_turn(env, monkeypatch):
+    d1, chat = env
+    seen = {}
+
+    async def spy(ai_db, novel_id, question, pos, embed=None, cast=None):
+        seen["q"] = question
+        return []
+
+    monkeypatch.setattr(ask_service, "retrieve", spy)
+    _at(d1, 2, 1)
+    _ask("What did he hide?", history=[{"question": "Who keeps the gate?", "answer": "Old Tomas."}])
+    assert "Who keeps the gate?" in seen["q"] and "Old Tomas." in seen["q"]

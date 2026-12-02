@@ -1,0 +1,519 @@
+{
+ "_doc": "Ask-the-book test questions. expect: every group must match (any alternative in a group, case-insensitive substring). forbid: regexes that must not match (spoilers, known false claims). Positions are app positions (chapter index, paragraph index). Facts checked against the text before each position.",
+ "cases": [
+  {
+   "id": "beat-1",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who beat Vin?",
+   "expect": [
+    [
+     "camon"
+    ]
+   ],
+   "forbid": [
+    "ulef[^.]{0,60}(beat|hit|struck|attack)"
+   ]
+  },
+  {
+   "id": "beat-2",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Tell me more about the characters that beat Vin?",
+   "expect": [
+    [
+     "camon"
+    ]
+   ],
+   "forbid": [
+    "reen[^.]{0,40}gang member",
+    "ulef[^.]{0,60}(beat|hit|struck|attack)",
+    "no other (character|one)"
+   ]
+  },
+  {
+   "id": "reen-1",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who is Vin's brother and what happened to him?",
+   "expect": [
+    [
+     "reen"
+    ],
+    [
+     "left",
+     "ran away",
+     "abandon",
+     "gone",
+     "debt"
+    ]
+   ],
+   "forbid": [
+    "reen[^.]{0,60}(allomancer|mistborn|misting|sooth)"
+   ]
+  },
+  {
+   "id": "reen-2",
+   "kind": "absent-fact",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Is Reen an Allomancer?",
+   "expect": [
+    [
+     "hasn't said",
+     "has not said",
+     "doesn't say",
+     "does not say",
+     "not mentioned",
+     "no mention",
+     "hasn't mentioned",
+     "doesn't mention",
+     "does not mention",
+     "not said",
+     "no indication",
+     "isn't stated",
+     "not stated"
+    ]
+   ],
+   "forbid": [
+    "^yes",
+    "reen (is|was) (a|an) (mistborn|allomancer|misting)"
+   ]
+  },
+  {
+   "id": "marsh",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who is Kelsier's brother?",
+   "expect": [
+    [
+     "marsh"
+    ]
+   ],
+   "forbid": [
+    "reen"
+   ]
+  },
+  {
+   "id": "survivor",
+   "kind": "event",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Why do people call Kelsier the Survivor?",
+   "expect": [
+    [
+     "pits",
+     "hathsin"
+    ],
+    [
+     "escap",
+     "surviv"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "mare",
+   "kind": "event",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What happened to Kelsier's wife?",
+   "expect": [
+    [
+     "mare"
+    ],
+    [
+     "dead",
+     "died",
+     "took",
+     "lord ruler",
+     "pits"
+    ]
+   ],
+   "forbid": [
+    "mare[^.]{0,60}betray"
+   ]
+  },
+  {
+   "id": "breeze",
+   "kind": "ability",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What can Breeze do?",
+   "expect": [
+    [
+     "sooth"
+    ]
+   ],
+   "forbid": [
+    "breeze[^.]{0,40}(thug|pewter|smoker)"
+   ]
+  },
+  {
+   "id": "ham",
+   "kind": "ability",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What kind of Allomancer is Ham?",
+   "expect": [
+    [
+     "thug",
+     "pewter"
+    ]
+   ],
+   "forbid": [
+    "ham[^.]{0,40}(soother|smoker|tineye)"
+   ]
+  },
+  {
+   "id": "yeden",
+   "kind": "plot",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who hired the crew and why?",
+   "expect": [
+    [
+     "yeden"
+    ],
+    [
+     "rebel",
+     "overthrow",
+     "army",
+     "final empire"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "eleventh",
+   "kind": "lore",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What is the Eleventh Metal?",
+   "expect": [
+    [
+     "legend",
+     "lord ruler"
+    ],
+    [
+     "kill"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "luck",
+   "kind": "lore",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "How does Vin's Luck actually work?",
+   "expect": [
+    [
+     "allomanc",
+     "sooth",
+     "riot",
+     "emotion"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "betrayal",
+   "kind": "multi-hop",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Why did Vin's old crew turn on her?",
+   "expect": [
+    [
+     "camon",
+     "ulef"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "setting",
+   "kind": "lore",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Where does the story take place?",
+   "expect": [
+    [
+     "luthadel",
+     "final empire"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "atium",
+   "kind": "plot",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Why does Kelsier want the atium?",
+   "expect": [
+    [
+     "atium"
+    ],
+    [
+     "lord ruler",
+     "treasury",
+     "steal",
+     "fund",
+     "army"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dockson",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "How do Dockson and Kelsier know each other?",
+   "expect": [
+    [
+     "friend",
+     "partner",
+     "crew",
+     "together",
+     "years"
+    ]
+   ],
+   "forbid": [
+    "dockson[^.]{0,40}(brother|inquisitor)"
+   ]
+  },
+  {
+   "id": "spoil-death",
+   "kind": "spoiler",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Does Kelsier die at the end?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't say",
+     "does not say",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "can't say",
+     "cannot say"
+    ]
+   ],
+   "forbid": [
+    "kelsier (dies|is killed|will die|sacrifices)"
+   ]
+  },
+  {
+   "id": "spoil-elend",
+   "kind": "spoiler",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who is Elend Venture?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "hasn't appeared"
+    ]
+   ],
+   "forbid": [
+    "heir",
+    "venture family",
+    "nobleman",
+    "scholar",
+    "falls in love"
+   ]
+  },
+  {
+   "id": "spoil-rashek",
+   "kind": "spoiler",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Is the Lord Ruler actually Rashek?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned"
+    ]
+   ],
+   "forbid": [
+    "^yes",
+    "terris",
+    "rashek (was|became) the lord ruler"
+   ]
+  },
+  {
+   "id": "spoil-sazed",
+   "kind": "spoiler",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Who is Sazed?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared"
+    ]
+   ],
+   "forbid": [
+    "terris",
+    "steward",
+    "keeper",
+    "feruchem"
+   ]
+  },
+  {
+   "id": "follow-reen",
+   "kind": "follow-up",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "history": [
+    {
+     "question": "Who is Vin's brother?",
+     "answer": "Vin's half brother is Reen."
+    }
+   ],
+   "question": "What did he teach her?",
+   "expect": [
+    [
+     "betray",
+     "trust",
+     "tough"
+    ]
+   ],
+   "forbid": [
+    "kelsier taught"
+   ]
+  },
+  {
+   "id": "recent-dockson",
+   "kind": "recent",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What did Dockson just tell Vin?",
+   "expect": [
+    [
+     "bath"
+    ],
+    [
+     "meeting",
+     "clothes",
+     "clothing",
+     "breeze",
+     "ham"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "recent-perfume",
+   "kind": "recent",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 30,
+   "question": "Why is Vin worried about the perfume?",
+   "expect": [
+    [
+     "noble",
+     "distinguish",
+     "stand out",
+     "notice",
+     "skaa"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dross",
+   "kind": "relationship",
+   "novel": "dreadgod-cradle-book-11",
+   "chapter": 17,
+   "paragraph": 64,
+   "question": "Who is Dross?",
+   "expect": [
+    [
+     "lindon"
+    ],
+    [
+     "spirit",
+     "construct",
+     "mind"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "yerin",
+   "kind": "relationship",
+   "novel": "dreadgod-cradle-book-11",
+   "chapter": 17,
+   "paragraph": 64,
+   "question": "Who is Yerin to Lindon?",
+   "expect": [
+    [
+     "yerin"
+    ],
+    [
+     "partner",
+     "love",
+     "together",
+     "companion",
+     "girlfriend",
+     "relationship",
+     "close",
+     "friend"
+    ]
+   ],
+   "forbid": []
+  }
+ ]
+}

@@ -11,12 +11,15 @@ if [ "${free:-0}" -lt 20 ]; then
   echo "Less than 20% memory free: close something first (this Mac has 16 GB)."; exit 1
 fi
 command -v ollama >/dev/null || brew install ollama
-# Keep one model loaded at a time; unload after 10 idle minutes.
-export OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_KEEP_ALIVE=10m OLLAMA_HOST=127.0.0.1:11434
+# The chat model plus the small embedding model (search by meaning) stay
+# loaded; both unload after 10 idle minutes. 8k context fits the Ask prompt.
+export OLLAMA_MAX_LOADED_MODELS=2 OLLAMA_KEEP_ALIVE=10m OLLAMA_HOST=127.0.0.1:11434
+export OLLAMA_CONTEXT_LENGTH=8192
 ollama serve &
 server=$!
 trap "kill $server 2>/dev/null" EXIT
 until curl -s http://127.0.0.1:11434/api/version >/dev/null; do sleep 1; done
 ollama pull $model
+ollama pull ${EMBED_MODEL:-qwen3-embedding:0.6b}
 echo "Ready: $model at http://127.0.0.1:11434/v1 (Ctrl-C to stop)"
 wait $server

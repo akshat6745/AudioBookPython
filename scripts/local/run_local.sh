@@ -21,6 +21,7 @@ export AI_RUN_JOBS=${AI_RUN_JOBS:-false}
 # Ask the book: a self-hosted model (scripts/local/start_chat_model.sh).
 export AI_CHAT_URL=${AI_CHAT_URL-http://127.0.0.1:11434/v1}
 export AI_CHAT_MODEL=${AI_CHAT_MODEL:-qwen3:4b-instruct}
+export AI_EMBED_MODEL=${AI_EMBED_MODEL-qwen3-embedding:0.6b}
 export AI_ASK_DAILY_LIMIT=${AI_ASK_DAILY_LIMIT:-200}
 if [ $mode = offline ]; then
   [ -f $data/jwt_secret ] || head -c 32 /dev/urandom | base64 > $data/jwt_secret

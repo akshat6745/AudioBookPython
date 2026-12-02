@@ -15,7 +15,7 @@ from app.core.d1_client import get_ai_db, get_d1_client
 from app.core.settings import settings
 from app.services.ai import ask as ask_service
 from app.services.ai import config as ai_config
-from app.services.ai.provider import get_chat_provider
+from app.services.ai.provider import get_chat_provider, get_embed_provider
 
 router = APIRouter()
 
@@ -148,6 +148,7 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
             user_id=rows[0]["user_id"], pos=pos, question=request.question.strip(),
             history=[t.model_dump() for t in request.history],
             read_paragraphs=_read_paragraphs, daily_limit=settings.AI_ASK_DAILY_LIMIT,
+            embed=get_embed_provider(),
         )
     except ask_service.QuotaExceeded:
         raise HTTPException(status_code=429,

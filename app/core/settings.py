@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # stored data (glossary) and reports the model as unavailable.
     AI_CHAT_URL: Optional[str] = None
     AI_CHAT_MODEL: str = "qwen3:4b-instruct"
+    # Embedding model on the same server, for search by meaning (unset = keyword
+    # search only). Ollama: qwen3-embedding:0.6b.
+    AI_EMBED_MODEL: Optional[str] = None
     # Questions per user per UTC day that reach the model.
     AI_ASK_DAILY_LIMIT: int = 10
 

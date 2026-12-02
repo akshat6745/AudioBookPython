@@ -78,7 +78,8 @@ class ScriptedProvider:
             "sections": [f"Section {tag}.{k} happened." for k in range(1, n_sections + 1)],
             "characters": [
                 {"name": "Mara", "aliases": [], "role": "courier",
-                 "voice_hint": "young woman, tired"},
+                 "voice_hint": "young woman, tired",
+                 "facts": ["Tomas warned Mara", 7, "", "a", "b", "c", "d"]},
                 {"name": "Tomas", "aliases": ["Old Tomas"], "role": "gate guard",
                  "voice_hint": "old man, gruff"},
                 {"name": f"Part{tag} Person", "aliases": []},
@@ -502,3 +503,18 @@ def test_recap_with_only_so_far_is_not_empty(d1):
     out = run(ai_api.ai_recap("book", caller=_reader()))
     assert out["chapters"] == [] and out["soFar"]["sections"] == ["Mara arrived."]
     assert out["soFar"]["title"] == "Chapter title 1"
+
+
+
+def test_character_facts_are_validated_and_kept_per_chapter(d1):
+    # Chapter 1 (stored earlier) knows an old fact about Mara.
+    d1.db.execute(
+        "INSERT INTO chapter_insights (novel_id, chapter_number, summary, characters, speakers, "
+        "mood_tags, model, prompt_version) VALUES ('book', 1, 's', ?, '{}', '[]', 'm', 4)",
+        [json.dumps([{"name": "Mara", "aliases": [], "role": "courier", "voice_hint": "",
+                      "facts": ["OLD: Mara lost her ring"]}])])
+    d1.db.commit()
+    assert _process(d1, ScriptedProvider(), 2) == "done"
+    mara = next(c for c in json.loads(_row(d1, 2)["characters"]) if c["name"] == "Mara")
+    assert mara["facts"] == ["Tomas warned Mara", "a", "b", "c"]  # strings only, at most 4
+    assert "OLD" not in json.dumps(mara)  # earlier chapters' facts aren't copied forward

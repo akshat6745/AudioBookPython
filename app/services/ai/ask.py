@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from array import array
 import json
 import re
 from dataclasses import dataclass, field
@@ -29,11 +30,20 @@ from app.services.ai.provider import ChatProvider
 # covered by their summaries. Keeps the first question on a long web novel fast.
 INDEX_CHAPTERS = 80
 FTS_ROWS_PER_INSERT = 25  # 4 params each: D1 allows 100 bound params per query
-RETRIEVE = 6
+RETRIEVE = 6  # passages of ~CHUNK_WORDS words
+CHUNK_WORDS = 150
+CHUNK_MAX_WORDS = 300
+CANDIDATES = 15  # per ranking, before fusing
+RRF_K = 60
+EMBED_BATCH = 32
+EMBED_CHARS = 1200
+# Qwen3-Embedding expects an instruction on queries (not on passages).
+QUERY_PREFIX = ("Instruct: Given a question about a novel, retrieve passages that "
+                "answer it\nQuery: ")
 EXCERPT_CHARS = 600
 RECENT_PARAGRAPHS = 6
-PASSAGE_CONTEXT = 1  # paragraphs either side of a search hit
 CAST_IN_PROMPT = 20
+FACTS_PER_CHARACTER = 6
 SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
 ANSWER_MAX_TOKENS = 350
@@ -46,6 +56,8 @@ we our you your he him his she her it its they them their this that these those 
 which who whom whose why how when where there here not no yes can could would should
 will shall may might must just also very really tell know think happen happened
 happening story book chapter chapters going go goes went get got say said says
+more much some any all characters character people person someone anyone thing things
+actually kind sort type mean means explain describe remind
 """.split())
 
 _GLOSSARY = re.compile(
@@ -100,14 +112,42 @@ def cache_key(novel_id: str, pos: Position, question: str) -> str:
 
 # ── Index ─────────────────────────────────────────────────────────────────────
 
+def chunk_ranges(paragraphs: list[str]) -> list[tuple[int, int]]:
+    """Consecutive paragraph ranges (start, end inclusive) of about
+    CHUNK_WORDS words: the unit of search. Single paragraphs are too small
+    (keyword ranking favours one-line "Breeze shrugged." and a lone line loses
+    who is speaking); a few paragraphs keep the scene together."""
+    chunks: list[tuple[int, int]] = []
+    start, size, last = None, 0, -1
+    for i, p in enumerate(paragraphs):
+        if not p or not p.strip():
+            continue
+        w = len(p.split())
+        if start is not None and size + w > CHUNK_MAX_WORDS and size >= CHUNK_WORDS // 3:
+            chunks.append((start, last))
+            start, size = None, 0
+        if start is None:
+            start = i
+        size += w
+        last = i
+        if size >= CHUNK_WORDS:
+            chunks.append((start, i))
+            start, size = None, 0
+    if start is not None:
+        chunks.append((start, last))
+    return chunks
+
+
 async def ensure_index(ai_db, d1, novel_id: str, upto_chapter: int,
-                       read_paragraphs: Callable[[str], Any]) -> None:
-    """Index chapters (upto - INDEX_CHAPTERS, upto] that aren't yet."""
+                       read_paragraphs: Callable[[str], Any], embed=None) -> None:
+    """Index chapters (upto - INDEX_CHAPTERS, upto] that aren't yet: keyword
+    index always, embeddings when an embedding model is configured."""
     lo = max(1, upto_chapter - INDEX_CHAPTERS + 1)
-    done = {r["chapter_number"] for r in await ai_db.query(
-        "SELECT chapter_number FROM chapter_fts_done WHERE novel_id = ? "
+    kinds = ["fts"] + ([embed.model] if embed is not None else [])
+    done = {(r["chapter_number"], r["kind"]) for r in await ai_db.query(
+        "SELECT chapter_number, kind FROM chunk_done WHERE novel_id = ? "
         "AND chapter_number BETWEEN ? AND ?", [novel_id, lo, upto_chapter])}
-    missing = [n for n in range(lo, upto_chapter + 1) if n not in done]
+    missing = [n for n in range(lo, upto_chapter + 1) if any((n, k) not in done for k in kinds)]
     if not missing:
         return
     rows = await d1.query(
@@ -121,34 +161,118 @@ async def ensure_index(ai_db, d1, novel_id: str, upto_chapter: int,
             return n, list(await asyncio.to_thread(read_paragraphs, paths[n]))
 
     for n, paragraphs in await asyncio.gather(*(load(n) for n in missing if n in paths)):
-        await ai_db.execute("DELETE FROM chapter_fts WHERE novel_id = ? AND chapter_number = ?",
-                            [novel_id, n])
-        items = [(i, p) for i, p in enumerate(paragraphs) if p and p.strip()]
-        for k in range(0, len(items), FTS_ROWS_PER_INSERT):
-            chunk = items[k:k + FTS_ROWS_PER_INSERT]
-            await ai_db.execute(
-                "INSERT INTO chapter_fts (novel_id, chapter_number, paragraph_index, text) VALUES "
-                + ", ".join(["(?, ?, ?, ?)"] * len(chunk)),
-                [v for i, p in chunk for v in (novel_id, n, i, p)])
-        await ai_db.execute(
-            "INSERT OR REPLACE INTO chapter_fts_done (novel_id, chapter_number) VALUES (?, ?)",
-            [novel_id, n])
+        chunks = [(a, b, "\n".join(p.strip() for p in paragraphs[a:b + 1] if p.strip()))
+                  for a, b in chunk_ranges(paragraphs)]
+        if (n, "fts") not in done:
+            await ai_db.execute("DELETE FROM chunk_fts WHERE novel_id = ? AND chapter_number = ?",
+                                [novel_id, n])
+            for k in range(0, len(chunks), FTS_ROWS_PER_INSERT):
+                part = chunks[k:k + FTS_ROWS_PER_INSERT]
+                await ai_db.execute(
+                    "INSERT INTO chunk_fts (novel_id, chapter_number, start_index, end_index, text) "
+                    "VALUES " + ", ".join(["(?, ?, ?, ?, ?)"] * len(part)),
+                    [v for a, b, t in part for v in (novel_id, n, a, b, t)])
+            await ai_db.execute("INSERT OR REPLACE INTO chunk_done VALUES (?, ?, 'fts')", [novel_id, n])
+        if embed is not None and (n, embed.model) not in done:
+            await ai_db.execute("DELETE FROM chunk_vec WHERE novel_id = ? AND chapter_number = ?",
+                                [novel_id, n])
+            for k in range(0, len(chunks), EMBED_BATCH):
+                part = chunks[k:k + EMBED_BATCH]
+                vecs = await embed.embed([t[:EMBED_CHARS] for _, _, t in part])
+                for (a, b, _), v in zip(part, vecs):
+                    await ai_db.execute(
+                        "INSERT INTO chunk_vec (novel_id, chapter_number, start_index, end_index, vec) "
+                        "VALUES (?, ?, ?, ?, ?)", [novel_id, n, a, b, array("f", v).tobytes()])
+            await ai_db.execute("INSERT OR REPLACE INTO chunk_done VALUES (?, ?, ?)",
+                                [novel_id, n, embed.model])
 
 
-async def retrieve(ai_db, novel_id: str, question: str, pos: Position) -> list[dict]:
-    """Best-matching paragraphs strictly before the asker's position."""
-    q = fts_query(question)
-    if not q:
-        return []
+# Strictly before the position: whole earlier chapters, and passages of the
+# current chapter that end at or before the paragraph being heard (the rest
+# of what was just heard comes in through recent_paragraphs).
+_BEFORE = "AND (chapter_number < ? OR (chapter_number = ? AND end_index <= ?))"
+
+
+async def _fts(ai_db, novel_id: str, match: str, pos: Position, limit: int) -> list[dict]:
     try:
         return await ai_db.query(
-            "SELECT chapter_number, paragraph_index, text FROM chapter_fts "
-            "WHERE chapter_fts MATCH ? AND novel_id = ? AND (chapter_number < ? OR "
-            "(chapter_number = ? AND paragraph_index <= ?)) "
-            "ORDER BY bm25(chapter_fts) LIMIT ?",
-            [q, novel_id, pos.chapter, pos.chapter, pos.paragraph, RETRIEVE])
+            "SELECT chapter_number, start_index, end_index FROM chunk_fts "
+            "WHERE chunk_fts MATCH ? AND novel_id = ? " + _BEFORE
+            + " ORDER BY bm25(chunk_fts) LIMIT ?",
+            [match, novel_id, pos.chapter, pos.chapter, pos.paragraph, limit])
     except Exception:  # noqa: BLE001 - a malformed MATCH must not fail the ask
         return []
+
+
+async def _nearest(ai_db, embed, novel_id: str, query: str, pos: Position,
+                   limit: int) -> list[dict]:
+    try:
+        q = (await embed.embed([QUERY_PREFIX + query]))[0]
+    except Exception:  # noqa: BLE001 - fall back to keyword search
+        return []
+    rows = await ai_db.query(
+        "SELECT chapter_number, start_index, end_index, vec FROM chunk_vec WHERE novel_id = ? "
+        + _BEFORE, [novel_id, pos.chapter, pos.chapter, pos.paragraph])
+    scored = []
+    for r in rows:
+        v = array("f")
+        v.frombytes(r["vec"])
+        scored.append((sum(a * b for a, b in zip(q, v)), r))
+    scored.sort(key=lambda x: -x[0])
+    return [{k: r[k] for k in ("chapter_number", "start_index", "end_index")}
+            for _, r in scored[:limit]]
+
+
+def _fuse(rankings: list[tuple[float, list[dict]]], limit: int) -> list[dict]:
+    """Weighted reciprocal rank fusion: a passage ranked well by several
+    searches wins. Search by meaning gets as much weight as all keyword
+    searches together, so several keyword lists can't outvote it."""
+    score: dict[tuple, float] = {}
+    row: dict[tuple, dict] = {}
+    for weight, ranking in rankings:
+        for rank, r in enumerate(ranking):
+            key = (r["chapter_number"], int(r["start_index"]))
+            score[key] = score.get(key, 0.0) + weight / (RRF_K + rank)
+            row.setdefault(key, r)
+    best = sorted(score, key=lambda k: -score[k])[:limit]
+    return [row[k] for k in best]
+
+
+async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
+                   embed=None, cast: list[dict] | None = None) -> list[dict]:
+    """Best passages before the asker's position: keyword search (all words,
+    then any word), passages naming the characters asked about, and search by
+    meaning when an embedding model is configured, fused."""
+    words = keywords(question)
+    keyword_lists: list[list[dict]] = []
+    if words:
+        if len(words) > 1:
+            keyword_lists.append(await _fts(
+                ai_db, novel_id, " AND ".join(f'"{w}"' for w in words), pos, CANDIDATES))
+        keyword_lists.append(await _fts(
+            ai_db, novel_id, " OR ".join(f'"{w}"' for w in words), pos, CANDIDATES))
+        for c in named_in(question, cast or [])[:3]:
+            names = [n for n in [c["name"], *c.get("aliases", [])] if n]
+            name_words = {x.lower() for n in names for x in n.split()}
+            others = [w for w in words if w not in name_words]
+            match = "(" + " OR ".join(f'"{n}"' for n in names) + ")"
+            if others:
+                match += " AND (" + " OR ".join(f'"{w}"' for w in others) + ")"
+            keyword_lists.append(await _fts(ai_db, novel_id, match, pos, CANDIDATES))
+    keyword_lists = [k for k in keyword_lists if k]
+    rankings = [(1.0, k) for k in keyword_lists]
+    if embed is not None:
+        near = await _nearest(ai_db, embed, novel_id, question, pos, CANDIDATES)
+        if near:
+            rankings.append((float(max(1, len(keyword_lists))), near))
+    return _fuse(rankings, RETRIEVE)
+
+
+def named_in(question: str, cast: list[dict]) -> list[dict]:
+    """Characters the question names (by any word of their name or alias)."""
+    words = set(keywords(question))
+    return [c for c in cast if words & {w.lower().strip("'’") for n in [c["name"], *c.get("aliases", [])]
+                                         for w in n.split() if len(w) > 2}]
 
 
 async def recent_paragraphs(d1, novel_id: str, pos: Position,
@@ -188,22 +312,21 @@ async def chapter_labels(d1, novel_id: str, numbers) -> dict[int, str]:
 
 async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
                    read_paragraphs: Callable[[str], Any]) -> list[dict]:
-    """Each hit with the paragraph before and after it (never past the
-    asker's position), merged when they touch, in story order. Quoted lines
-    carry who says them (stored speaker analysis), so "my brother" in a
-    passage is attributed to the right person."""
+    """The retrieved passages' text in story order, adjacent ones merged,
+    never past the asker's position. Quoted lines carry who says them (stored
+    speaker analysis), so "my brother" is attributed to the right person."""
     if not hits:
         return []
     chapters = sorted({h["chapter_number"] for h in hits})
+    marks = ", ".join(["?"] * len(chapters))
     rows = await d1.query(
-        "SELECT chapter_number, r2_content_path FROM chapters WHERE novel_id = ? "
-        "AND chapter_number IN (" + ", ".join(["?"] * len(chapters)) + ")", [novel_id, *chapters])
+        f"SELECT chapter_number, r2_content_path FROM chapters WHERE novel_id = ? "
+        f"AND chapter_number IN ({marks})", [novel_id, *chapters])
     paths = {r["chapter_number"]: r["r2_content_path"] for r in rows}
     speakers: dict[int, dict] = {}
     for r in await ai_db.query(
-            "SELECT chapter_number, speakers FROM chapter_insights WHERE novel_id = ? "
-            "AND chapter_number IN (" + ", ".join(["?"] * len(chapters)) + ")",
-            [novel_id, *chapters]):
+            f"SELECT chapter_number, speakers FROM chapter_insights WHERE novel_id = ? "
+            f"AND chapter_number IN ({marks})", [novel_id, *chapters]):
         try:
             speakers[r["chapter_number"]] = json.loads(r["speakers"] or "{}")
         except ValueError:
@@ -215,8 +338,11 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
         paras = list(await asyncio.to_thread(read_paragraphs, paths[ch]))
         last = len(paras) - 1 if ch < pos.chapter else min(len(paras) - 1, pos.paragraph)
         spans: list[list[int]] = []
-        for i in sorted({int(h["paragraph_index"]) for h in hits if h["chapter_number"] == ch}):
-            lo, hi = max(0, i - PASSAGE_CONTEXT), min(last, i + PASSAGE_CONTEXT)
+        for lo, hi in sorted({(int(h["start_index"]), int(h["end_index"]))
+                              for h in hits if h["chapter_number"] == ch}):
+            hi = min(hi, last)
+            if lo > hi:
+                continue
             if spans and lo <= spans[-1][1] + 1:
                 spans[-1][1] = max(spans[-1][1], hi)
             else:
@@ -226,10 +352,9 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
             lines = []
             for i in range(lo, hi + 1):
                 text = paras[i].strip()[:EXCERPT_CHARS]
-                if not text:
-                    continue
-                name = who.get(str(i))
-                lines.append(f"({name} says) {text}" if name else text)
+                if text:
+                    name = who.get(str(i))
+                    lines.append(f"({name} says) {text}" if name else text)
             out.append({"chapter_number": ch, "text": "\n".join(lines)})
     return out
 
@@ -248,7 +373,7 @@ async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict],
     for r in rows:
         if r["chapter_number"] < pos.chapter:
             try:
-                group = [{"aliases": [], "role": "", "voice_hint": "", **c}
+                group = [{"aliases": [], "role": "", "voice_hint": "", "facts": [], **c}
                          for c in json.loads(r["characters"] or "[]")
                          if isinstance(c, dict) and c.get("name")]
             except ValueError:
@@ -286,9 +411,12 @@ def glossary(question: str, cast: list[dict]) -> Optional[Answer]:
     if not m:
         return None
     c = _find(cast, m.group(1))
-    if not c or not c.get("role"):
+    # A role alone ("Spirit companion") is too thin: without stored facts the
+    # model answers from passages instead.
+    if not c or not c.get("role") or not c.get("facts"):
         return None
-    text = f"{c['name']}: {c['role'].rstrip('.')}."
+    text = f"{c['name']}: {c['role'].rstrip('.')}. " + " ".join(
+        f.rstrip(".") + "." for f in c["facts"][:FACTS_PER_CHARACTER])
     seen, others = {c["name"].lower()}, []
     for a in c.get("aliases", []):
         if a.lower() not in seen:
@@ -312,7 +440,10 @@ SYSTEM = (
     "into one claim. In a passage, words like 'my brother' or 'his' refer to the "
     "person speaking or being described there, shown as (Name says). "
     "Describe characters only as the character list and passages do. "
-    "If the notes don't answer the question, say the story hasn't said so yet. "
+    "Answer every part of the question the notes cover, including why, using names. "
+    "Say the story hasn't said so yet only when nothing in the notes bears on the "
+    "question; if the notes cover part of it, answer that part and say what isn't known. "
+    "Never claim that something did not happen or that no one else did it. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
 
@@ -329,9 +460,7 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
             f"- {name(s['chapter'])}: {s['summary']}" for s in summaries))
     if sections:
         parts.append(f"So far in {here}:\n" + "\n".join(f"- {s}" for s in sections))
-    words = set(keywords(question))
-    named = [c for c in cast if words & {w.lower() for n in [c["name"], *c.get("aliases", [])]
-                                         for w in n.split()}]
+    named = named_in(question, cast)
     # Everyone known so far, named ones first: grounds "who's who" answers in
     # the stored analysis instead of the model's guesses.
     listed = named + [c for c in cast if c not in named and c.get("role")]
@@ -339,7 +468,9 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
         parts.append("Characters so far (from the chapters already heard):\n" + "\n".join(
             f"- {c['name']}"
             + (f" (also {', '.join(c['aliases'][:2])})" if c.get("aliases") else "")
-            + f": {c.get('role') or 'no description yet'}" for c in listed[:CAST_IN_PROMPT]))
+            + f": {c.get('role') or 'no description yet'}"
+            + (f". {'; '.join(c['facts'][-FACTS_PER_CHARACTER:])}" if c.get("facts") else "")
+            for c in listed[:CAST_IN_PROMPT]))
     if excerpts:
         parts.append("Passages:\n" + "\n\n".join(
             f"[{name(e['chapter_number'])}]\n{e['text']}" for e in excerpts))
@@ -352,7 +483,8 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
 
 async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id: str,
               pos: Position, question: str, history: list[dict],
-              read_paragraphs: Callable[[str], Any], daily_limit: int) -> Answer:
+              read_paragraphs: Callable[[str], Any], daily_limit: int,
+              use_cache: bool = True, embed=None) -> Answer:
     summaries, sections, cast = await story_so_far(ai_db, novel_id, pos)
     if not history:
         hit = glossary(question, cast)
@@ -364,7 +496,8 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                                                 f"First appears in {label}.")
             return hit
         key = cache_key(novel_id, pos, question)
-        cached = await ai_db.query("SELECT answer FROM ai_answers WHERE key = ?", [key])
+        cached = (await ai_db.query("SELECT answer FROM ai_answers WHERE key = ?", [key])
+                  if use_cache else [])
         if cached:
             data = json.loads(cached[0]["answer"])
             return Answer(data["answer"], "cache", data.get("chapters", []))
@@ -377,8 +510,14 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if used and int(used[0]["asks"]) >= daily_limit:
         raise QuotaExceeded()
 
-    await ensure_index(ai_db, d1, novel_id, pos.chapter, read_paragraphs)
-    hits = await retrieve(ai_db, novel_id, question, pos)
+    await ensure_index(ai_db, d1, novel_id, pos.chapter, read_paragraphs, embed)
+    # A follow-up ("what did he teach her?") is searched with the previous
+    # turn, which names who "he" is.
+    search_text = question
+    if history:
+        last = history[-1]
+        search_text = f"{last['question']} {last['answer'][:300]} {question}"
+    hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast)
     excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs)
     recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
     labels = await chapter_labels(
@@ -403,7 +542,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                       | {s["chapter"] for s in summaries[-2:]}
                       | ({pos.chapter} if sections or recent else set()))
     answer = Answer(text, "model", chapters)
-    if not history:
+    if not history and use_cache:
         await ai_db.execute(
             "INSERT OR REPLACE INTO ai_answers (key, answer) VALUES (?, ?)",
             [cache_key(novel_id, pos, question),
