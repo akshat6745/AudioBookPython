@@ -32,6 +32,8 @@ FTS_ROWS_PER_INSERT = 25  # 4 params each: D1 allows 100 bound params per query
 RETRIEVE = 6
 EXCERPT_CHARS = 600
 RECENT_PARAGRAPHS = 6
+PASSAGE_CONTEXT = 1  # paragraphs either side of a search hit
+CAST_IN_PROMPT = 20
 SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
 ANSWER_MAX_TOKENS = 350
@@ -162,6 +164,76 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
     return [p for p in paragraphs[max(0, end - RECENT_PARAGRAPHS):end] if p.strip()]
 
 
+def chapter_label(number: int, title: str | None) -> str:
+    """How the book names a chapter. Position numbers count front matter
+    ("Chapter 6" of the book can be position 10), so prefer the title."""
+    t = (title or "").strip()
+    if not t:
+        return f"Chapter {number}"
+    if t.isdigit():
+        return f"Chapter {t}"
+    return t
+
+
+async def chapter_labels(d1, novel_id: str, numbers) -> dict[int, str]:
+    numbers = sorted(set(numbers))
+    if not numbers:
+        return {}
+    rows = await d1.query(
+        "SELECT chapter_number, title FROM chapters WHERE novel_id = ? AND chapter_number IN ("
+        + ", ".join(["?"] * len(numbers)) + ")", [novel_id, *numbers])
+    titles = {r["chapter_number"]: r.get("title") for r in rows}
+    return {n: chapter_label(n, titles.get(n)) for n in numbers}
+
+
+async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
+                   read_paragraphs: Callable[[str], Any]) -> list[dict]:
+    """Each hit with the paragraph before and after it (never past the
+    asker's position), merged when they touch, in story order. Quoted lines
+    carry who says them (stored speaker analysis), so "my brother" in a
+    passage is attributed to the right person."""
+    if not hits:
+        return []
+    chapters = sorted({h["chapter_number"] for h in hits})
+    rows = await d1.query(
+        "SELECT chapter_number, r2_content_path FROM chapters WHERE novel_id = ? "
+        "AND chapter_number IN (" + ", ".join(["?"] * len(chapters)) + ")", [novel_id, *chapters])
+    paths = {r["chapter_number"]: r["r2_content_path"] for r in rows}
+    speakers: dict[int, dict] = {}
+    for r in await ai_db.query(
+            "SELECT chapter_number, speakers FROM chapter_insights WHERE novel_id = ? "
+            "AND chapter_number IN (" + ", ".join(["?"] * len(chapters)) + ")",
+            [novel_id, *chapters]):
+        try:
+            speakers[r["chapter_number"]] = json.loads(r["speakers"] or "{}")
+        except ValueError:
+            pass
+    out: list[dict] = []
+    for ch in chapters:
+        if ch not in paths:
+            continue
+        paras = list(await asyncio.to_thread(read_paragraphs, paths[ch]))
+        last = len(paras) - 1 if ch < pos.chapter else min(len(paras) - 1, pos.paragraph)
+        spans: list[list[int]] = []
+        for i in sorted({int(h["paragraph_index"]) for h in hits if h["chapter_number"] == ch}):
+            lo, hi = max(0, i - PASSAGE_CONTEXT), min(last, i + PASSAGE_CONTEXT)
+            if spans and lo <= spans[-1][1] + 1:
+                spans[-1][1] = max(spans[-1][1], hi)
+            else:
+                spans.append([lo, hi])
+        who = speakers.get(ch, {})
+        for lo, hi in spans:
+            lines = []
+            for i in range(lo, hi + 1):
+                text = paras[i].strip()[:EXCERPT_CHARS]
+                if not text:
+                    continue
+                name = who.get(str(i))
+                lines.append(f"({name} says) {text}" if name else text)
+            out.append({"chapter_number": ch, "text": "\n".join(lines)})
+    return out
+
+
 # ── Stored data ───────────────────────────────────────────────────────────────
 
 async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict], list[str], list[dict]]:
@@ -236,28 +308,41 @@ SYSTEM = (
     "Use ONLY the notes and excerpts given: they cover the story up to the listener's "
     "current position and nothing after it. Do not use anything else you may know "
     "about this book, its author or its sequels, and never hint at what happens later. "
+    "Passages are separate extracts: never combine facts from different passages "
+    "into one claim. In a passage, words like 'my brother' or 'his' refer to the "
+    "person speaking or being described there, shown as (Name says). "
+    "Describe characters only as the character list and passages do. "
     "If the notes don't answer the question, say the story hasn't said so yet. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
 
 
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
-                 cast: list[dict], excerpts: list[dict], recent: list[str]) -> str:
-    parts = [f"The listener is in chapter {pos.chapter}."]
+                 cast: list[dict], excerpts: list[dict], recent: list[str],
+                 labels: dict[int, str] | None = None) -> str:
+    labels = labels or {}
+    name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
+    here = name(pos.chapter)
+    parts = [f"The listener is in {here}."]
     if summaries:
         parts.append("Earlier chapters:\n" + "\n".join(
-            f"- Chapter {s['chapter']}: {s['summary']}" for s in summaries))
+            f"- {name(s['chapter'])}: {s['summary']}" for s in summaries))
     if sections:
-        parts.append(f"So far in chapter {pos.chapter}:\n" + "\n".join(f"- {s}" for s in sections))
+        parts.append(f"So far in {here}:\n" + "\n".join(f"- {s}" for s in sections))
     words = set(keywords(question))
     named = [c for c in cast if words & {w.lower() for n in [c["name"], *c.get("aliases", [])]
                                          for w in n.split()}]
-    if named:
-        parts.append("Characters asked about:\n" + "\n".join(
-            f"- {c['name']}: {c.get('role') or 'no description yet'}" for c in named[:6]))
+    # Everyone known so far, named ones first: grounds "who's who" answers in
+    # the stored analysis instead of the model's guesses.
+    listed = named + [c for c in cast if c not in named and c.get("role")]
+    if listed:
+        parts.append("Characters so far (from the chapters already heard):\n" + "\n".join(
+            f"- {c['name']}"
+            + (f" (also {', '.join(c['aliases'][:2])})" if c.get("aliases") else "")
+            + f": {c.get('role') or 'no description yet'}" for c in listed[:CAST_IN_PROMPT]))
     if excerpts:
-        parts.append("Excerpts:\n" + "\n".join(
-            f"[Chapter {e['chapter_number']}] {e['text'][:EXCERPT_CHARS]}" for e in excerpts))
+        parts.append("Passages:\n" + "\n\n".join(
+            f"[{name(e['chapter_number'])}]\n{e['text']}" for e in excerpts))
     if recent:
         parts.append("What the listener just heard:\n" + "\n".join(
             p[:EXCERPT_CHARS] for p in recent))
@@ -272,6 +357,11 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if not history:
         hit = glossary(question, cast)
         if hit:
+            if hit.chapters:  # the book's name for the chapter, not the position
+                n = hit.chapters[0]
+                label = (await chapter_labels(d1, novel_id, [n]))[n]
+                hit.answer = hit.answer.replace(f"First appears in chapter {n}.",
+                                                f"First appears in {label}.")
             return hit
         key = cache_key(novel_id, pos, question)
         cached = await ai_db.query("SELECT answer FROM ai_answers WHERE key = ?", [key])
@@ -288,14 +378,18 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         raise QuotaExceeded()
 
     await ensure_index(ai_db, d1, novel_id, pos.chapter, read_paragraphs)
-    excerpts = await retrieve(ai_db, novel_id, question, pos)
+    hits = await retrieve(ai_db, novel_id, question, pos)
+    excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs)
     recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
+    labels = await chapter_labels(
+        d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
+                       *(e["chapter_number"] for e in excerpts)])
     messages: list[dict] = []
     for turn in history[-HISTORY_TURNS:]:
         messages += [{"role": "user", "content": turn["question"][:MAX_QUESTION_CHARS]},
                      {"role": "assistant", "content": turn["answer"][:1500]}]
     messages.append({"role": "user", "content": build_prompt(
-        question, pos, summaries, sections, cast, excerpts, recent)})
+        question, pos, summaries, sections, cast, excerpts, recent, labels)})
     try:
         text, usage = await chat.chat(SYSTEM, messages, ANSWER_MAX_TOKENS)
     except Exception as e:  # noqa: BLE001

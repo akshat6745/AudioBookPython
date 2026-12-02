@@ -115,7 +115,7 @@ def test_glossary_answers_without_the_model(env):
     _at(d1, 3, 3)
     out = _ask("Who is Tomas?")
     assert out["source"] == "glossary"
-    assert out["answer"] == "Tomas: the gate guard. Also called Old Tomas. First appears in chapter 1."
+    assert out["answer"] == "Tomas: the gate guard. Also called Old Tomas. First appears in Chapter 1."
     assert chat.calls == [] and d1.rows("SELECT count(*) AS n FROM ai_usage")[0]["n"] == 0
 
 
@@ -197,3 +197,35 @@ def test_chat_provider_trims_a_cut_off_answer_and_rejects_empty_ones():
     empty = {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
     with pytest.raises(InvalidOutput, match="reasoning model"):
         run(_chat_with(empty).chat("s", [{"role": "user", "content": "q"}], 50))
+
+
+def test_passages_have_context_and_say_who_speaks(env, monkeypatch):
+    """The Reen mix-up: "My brother caught her..." is Kelsier's line about his
+    own brother; out of context a small model pinned it on Vin's brother."""
+    d1, chat = env
+    text = {**TEXT, 2: ["Kelsier smiled at the crew.",
+                        "“Vin is new. My brother caught her Soothing his emotions.”",
+                        "Vin looked away.", "Later that night the bell rang.",
+                        "“I was raised by my half brother, Reen,” Vin said."]}
+    monkeypatch.setattr(ai_api, "_read_paragraphs", lambda key: tuple(text[int(key[1:])]))
+    d1.db.execute("UPDATE chapter_insights SET speakers = ? WHERE chapter_number = 2",
+                  [json.dumps({"1": "Kelsier", "4": "Vin"})])
+    d1.db.execute("UPDATE chapters SET title = '1' WHERE chapter_number = 2")  # the book's numbering
+    d1.db.commit()
+    _at(d1, 3, 0)
+    out = _ask("Who is the brother of Vin?")
+    sent = chat.calls[-1]["messages"][-1]["content"]
+    assert "(Kelsier says) “Vin is new. My brother caught her" in sent
+    assert "Kelsier smiled at the crew." in sent and "Vin looked away." in sent  # neighbours
+    assert "(Vin says) “I was raised by my half brother, Reen,”" in sent
+    assert "[Chapter 1]" in sent and "The listener is in Chapter 3." in sent
+    assert out["chapterLabels"][out["chapters"].index(2)] == "Chapter 1"
+    assert "never combine facts from different passages" in chat.calls[-1]["system"]
+
+
+def test_passages_stop_at_the_position(env):
+    d1, chat = env
+    _at(d1, 3, 1)  # paragraph 2 of chapter 3 is a SECRET line right after a hit
+    _ask("What did the letter name?")
+    assert "It named her sister as the thief." in _sent(chat)
+    assert "SECRET" not in _sent(chat)

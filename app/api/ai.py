@@ -155,9 +155,12 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
     except ask_service.ModelUnavailable:
         raise HTTPException(status_code=503,
                             detail="The story model isn't running right now.")
+    labels = await ask_service.chapter_labels(d1, novel_id, result.chapters)
     return {
         "answer": result.answer,
         "source": result.source,
         "chapters": result.chapters,
+        # The book's own names ("Chapter 3", "Prologue"); positions count front matter.
+        "chapterLabels": [labels.get(n, f"Chapter {n}") for n in result.chapters],
         "position": {"chapter": pos.chapter, "paragraph": pos.paragraph},
     }
