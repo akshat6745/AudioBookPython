@@ -153,7 +153,14 @@ class Runtime:
             "chat_template_kwargs": {"enable_thinking": False},
         }
         t = time.time()
-        r = await self.http.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=body)
+        import httpx
+        try:
+            r = await self.http.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=body)
+        except httpx.TimeoutException as e:
+            # Retried once by insights._call_validated, like invalid output.
+            self.calls += 1
+            self.timeouts = getattr(self, "timeouts", 0) + 1
+            raise InvalidOutput("request timed out") from e
         self.latency += time.time() - t
         self.calls += 1
         r.raise_for_status()
@@ -273,13 +280,21 @@ async def eval_model(ins, key, books):
         t1 = time.time()
         skipped = {}
         limits = httpx.Limits(max_connections=64, max_keepalive_connections=64)
-        async with httpx.AsyncClient(timeout=300, limits=limits) as http:
+        async with httpx.AsyncClient(timeout=600, limits=limits) as http:
             rt = Runtime(http, "m")
+            # Firm end: one minute before the total cap, abandon whatever is
+            # still in flight (counted as cut) so the session ends on time.
+            limit = (T0 + TOTAL - 60 - time.time()) if TOTAL else None
             with open(f"{OUT}/{key}.jsonl", "w", encoding="utf-8") as sink:
-                await asyncio.gather(*(run_book(ins, rt, ch, sink, skipped)
-                                       for ch in books.values()))
-        n = sum(len(v) for v in books.values()) - sum(skipped.values())
+                work = asyncio.gather(*(run_book(ins, rt, ch, sink, skipped)
+                                        for ch in books.values()))
+                try:
+                    await asyncio.wait_for(work, timeout=limit)
+                except asyncio.TimeoutError:
+                    summary["cut_at_hard_stop"] = True
+        n = sum(1 for _ in open(f"{OUT}/{key}.jsonl", encoding="utf-8"))
         summary["skipped_after_deadline"] = skipped
+        summary["timeouts"] = getattr(rt, "timeouts", 0)
         summary.update(
             chapters=n, run_seconds=round(time.time() - t1, 1),
             calls=rt.calls, invalid_json=rt.invalid,
