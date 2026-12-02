@@ -26,7 +26,8 @@ def _run_dir(tmp_path):
         f.write(json.dumps({"book": "b", "chapter": 2, "ok": True, "summary": "Mara greets.",
                             "characters": [{"name": "Mara", "aliases": []}],
                             "mood_tags": ["quiet-room"], "story": True,
-                            "speakers": {"0": "Mara"}}) + "\n")
+                            "speakers": {"0": "Mara"},
+                            "sections": [{"end": 1, "summary": "Mara greets and leaves."}]}) + "\n")
         f.write(json.dumps({"book": "b", "chapter": 3, "ok": False, "error": "x"}) + "\n")
     return d
 
@@ -50,7 +51,7 @@ def test_imports_matching_chapters_with_story_flag(tmp_path):
     rows = d1.rows("SELECT chapter_number, summary, speakers, is_story, prompt_version "
                    "FROM chapter_insights ORDER BY chapter_number")
     assert [(r["chapter_number"], r["is_story"]) for r in rows] == [(1, 0), (2, 1)]
-    assert json.loads(rows[1]["speakers"]) == {"0": "Mara"} and rows[1]["prompt_version"] == 2
+    assert json.loads(rows[1]["speakers"]) == {"0": "Mara"} and rows[1]["prompt_version"] == 3
     assert d1.rows("SELECT status FROM ai_jobs WHERE chapter_number = 2")[0]["status"] == "done"
 
 
@@ -83,3 +84,5 @@ def test_stored_title_paragraph_shifts_speaker_indexes(tmp_path):
     assert counts["imported"] == 2 and counts["title_paragraph_offset"] == 2
     row = d1.rows("SELECT speakers FROM chapter_insights WHERE chapter_number = 2")[0]
     assert json.loads(row["speakers"]) == {"1": "Mara"}  # '"Hello," said Mara.' is now line 1
+    row = d1.rows("SELECT sections FROM chapter_insights WHERE chapter_number = 2")[0]
+    assert json.loads(row["sections"]) == [{"end": 2, "summary": "Mara greets and leaves."}]

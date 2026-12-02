@@ -1,0 +1,180 @@
+"""Ask the book: answers use only the story before the asker's position."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi import HTTPException
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ai_fakes import SqliteD1, run  # noqa: E402
+
+from app.api import ai as ai_api  # noqa: E402
+from app.api.deps import AuthenticatedUser  # noqa: E402
+from app.core.settings import settings  # noqa: E402
+from app.services.ai import ask as ask_service  # noqa: E402
+from app.services.ai.provider import Usage  # noqa: E402
+
+TEXT = {
+    1: ["Mara came to the city of Vell in the rain.", "Old Tomas kept the gate."],
+    2: ["Mara learned the bell rings twice at dusk.", "She hid the letter in her boot."],
+    3: ["Mara opened the letter.", "It named her sister as the thief.",
+        "SECRET: Tomas is the king in disguise.", "SECRET: the city burns."],
+    4: ["SECRET: Mara is crowned queen.", "SECRET: the bell was a signal."],
+}
+
+
+class FakeChat:
+    name = "self_hosted"
+    model = "fake-qwen"
+
+    def __init__(self, fail=False):
+        self.calls = []
+        self.fail = fail
+
+    async def chat(self, system, messages, max_tokens):
+        self.calls.append({"system": system, "messages": messages})
+        if self.fail:
+            raise RuntimeError("connection refused")
+        return "Mara hid the letter in her boot.", Usage("self_hosted", 120)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    d1 = SqliteD1()
+    d1.db.execute("INSERT INTO users (id, username, password) VALUES ('u1', 'reader', 'x')")
+    d1.db.execute("INSERT INTO novels (id, title, is_public) VALUES ('book', 'Book', 1)")
+    for n in TEXT:
+        d1.db.execute("INSERT INTO chapters (id, novel_id, chapter_number, title, r2_content_path) "
+                      "VALUES (?, 'book', ?, ?, ?)", [f"c{n}", n, f"Chapter {n}", f"k{n}"])
+    cast = {1: [{"name": "Mara", "aliases": [], "role": "a courier"},
+                {"name": "Tomas", "aliases": ["Old Tomas", "old Tomas"], "role": "the gate guard"}],
+            2: [{"name": "Mara", "aliases": [], "role": "courier"}],
+            3: [{"name": "Tomas", "aliases": [], "role": "SECRET king in disguise"}]}
+    for n in (1, 2, 3, 4):
+        d1.db.execute(
+            "INSERT INTO chapter_insights (novel_id, chapter_number, summary, sections, characters, "
+            "speakers, mood_tags, model, prompt_version) VALUES ('book', ?, ?, ?, ?, '{}', '[]', 'm', 3)",
+            [n, f"Summary {n}." + (" SECRET." if n >= 3 else ""),
+             json.dumps([{"end": 1, "summary": f"Ch{n} start."},
+                         {"end": 3, "summary": f"SECRET ch{n} end."}]),
+             json.dumps(cast.get(n, []))])
+    d1.db.commit()
+    chat = FakeChat()
+    monkeypatch.setattr(ai_api, "get_d1_client", lambda: d1)
+    monkeypatch.setattr(ai_api, "get_ai_db", lambda: d1)
+    monkeypatch.setattr(ai_api, "get_chat_provider", lambda: chat)
+    monkeypatch.setattr(ai_api, "_read_paragraphs", lambda key: tuple(TEXT[int(key[1:])]))
+    monkeypatch.setattr(settings, "AI_FEATURES", "recap,ask", raising=False)
+    monkeypatch.setattr(settings, "AI_ASK_DAILY_LIMIT", 10, raising=False)
+    return d1, chat
+
+
+def _at(d1, chapter, paragraph):
+    d1.db.execute("INSERT OR REPLACE INTO user_progress (user_id, novel_id, chapter_number, "
+                  "paragraph_index) VALUES ('u1', 'book', ?, ?)", [chapter, paragraph])
+    d1.db.commit()
+
+
+def _ask(question, history=()):
+    req = ai_api.AskRequest(novel="book", question=question,
+                            history=[ai_api.AskTurn(**t) for t in history])
+    return run(ai_api.ai_ask(req, caller=AuthenticatedUser(id="u1", username="reader")))
+
+
+def _sent(chat):
+    return json.dumps(chat.calls[-1]["messages"])
+
+
+def test_model_sees_only_the_story_before_the_position(env):
+    d1, chat = env
+    _at(d1, 3, 1)  # heard "Mara opened the letter." and "It named her sister..."
+    out = _ask("Where did Mara hide the letter about the bell and the city?")
+    assert out["source"] == "model" and out["answer"].startswith("Mara hid")
+    sent = _sent(chat)
+    assert "She hid the letter in her boot." in sent       # retrieved from chapter 2
+    assert "It named her sister as the thief." in sent    # just heard
+    assert "Summary 2." in sent and "Ch3 start." not in sent  # section ends at 1, not < 1
+    assert "SECRET" not in sent                            # later paragraphs/chapters/sections
+    assert "/no_think" not in sent  # added by the real provider, not here
+    assert d1.rows("SELECT asks FROM ai_quota")[0]["asks"] == 1
+    assert d1.rows("SELECT units FROM ai_usage WHERE provider = 'self_hosted'")[0]["units"] == 120
+
+
+def test_index_covers_only_chapters_up_to_the_position(env):
+    d1, chat = env
+    _at(d1, 2, 0)
+    _ask("What about the bell?")
+    assert {r["chapter_number"] for r in d1.rows("SELECT chapter_number FROM chapter_fts_done")} == {1, 2}
+    assert "SECRET" not in _sent(chat)
+
+
+def test_glossary_answers_without_the_model(env):
+    d1, chat = env
+    _at(d1, 3, 3)
+    out = _ask("Who is Tomas?")
+    assert out["source"] == "glossary"
+    assert out["answer"] == "Tomas: the gate guard. Also called Old Tomas. First appears in chapter 1."
+    assert chat.calls == [] and d1.rows("SELECT count(*) AS n FROM ai_usage")[0]["n"] == 0
+
+
+def test_same_question_same_place_is_cached(env):
+    d1, chat = env
+    _at(d1, 2, 1)
+    _ask("Why did she hide the letter?")
+    out = _ask("why did she hide the letter")
+    assert out["source"] == "cache" and len(chat.calls) == 1
+    _at(d1, 2, 0)  # an earlier position must not reuse an answer made later
+    assert _ask("Why did she hide the letter?")["source"] == "model"
+
+
+def test_follow_ups_send_history_and_skip_the_cache(env):
+    d1, chat = env
+    _at(d1, 2, 1)
+    _ask("And why there?", history=[{"question": "Where is the letter?", "answer": "In her boot."}])
+    roles = [m["role"] for m in chat.calls[-1]["messages"]]
+    assert roles == ["user", "assistant", "user"]
+    assert d1.rows("SELECT count(*) AS n FROM ai_answers")[0]["n"] == 0
+
+
+def test_daily_quota(env, monkeypatch):
+    d1, chat = env
+    monkeypatch.setattr(settings, "AI_ASK_DAILY_LIMIT", 1, raising=False)
+    _at(d1, 2, 1)
+    _ask("Where is the letter?")
+    with pytest.raises(HTTPException) as e:
+        _ask("What rings at dusk?")
+    assert e.value.status_code == 429
+    assert _ask("Who is Mara?")["source"] == "glossary"  # free answers still work
+
+
+def test_model_down_is_503_but_glossary_still_answers(env, monkeypatch):
+    d1, _ = env
+    monkeypatch.setattr(ai_api, "get_chat_provider", lambda: FakeChat(fail=True))
+    _at(d1, 2, 1)
+    with pytest.raises(HTTPException) as e:
+        _ask("Where is the letter?")
+    assert e.value.status_code == 503
+    assert d1.rows("SELECT count(*) AS n FROM ai_quota")[0]["n"] == 0  # not charged
+    monkeypatch.setattr(ai_api, "get_chat_provider", lambda: None)
+    assert _ask("Who is Mara?")["source"] == "glossary"
+
+
+def test_needs_progress_and_the_feature_flag(env, monkeypatch):
+    with pytest.raises(HTTPException) as e:
+        _ask("Who is Mara?")
+    assert e.value.status_code == 409
+    monkeypatch.setattr(settings, "AI_FEATURES", "recap", raising=False)
+    with pytest.raises(HTTPException) as e:
+        _ask("Who is Mara?")
+    assert e.value.status_code == 404
+
+
+def test_keywords_and_glossary_pattern():
+    assert ask_service.keywords("Who is the Lord Ruler and why does he matter?") == [
+        "lord", "ruler", "matter"]
+    assert ask_service.fts_query("what?") is None
+    assert ask_service._GLOSSARY.match("What's a Mistborn?").group(1) == "Mistborn"
+    assert ask_service._GLOSSARY.match("who was the Survivor").group(1) == "Survivor"

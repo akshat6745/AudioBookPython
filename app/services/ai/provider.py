@@ -8,6 +8,7 @@ config change (`AI_PROVIDER`). All calls go out over HTTP: no local models
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 
@@ -17,6 +18,7 @@ from app.core.settings import settings
 
 WORKERS_AI = "workers_ai"
 ANTHROPIC = "anthropic"
+SELF_HOSTED = "self_hosted"
 
 # Neurons per million tokens for @cf/meta/llama-3.1-8b-instruct, from the
 # Workers AI pricing table. Workers AI reports tokens, not neurons, so usage
@@ -138,3 +140,62 @@ def get_provider() -> InsightsProvider:
     if settings.AI_PROVIDER == ANTHROPIC:
         return AnthropicProvider()
     return WorkersAIProvider()
+
+
+# ── Chat (Ask the book) ───────────────────────────────────────────────────────
+
+class ChatProvider(Protocol):
+    name: str
+    model: str
+
+    async def chat(
+        self, system: str, messages: list[dict], max_tokens: int
+    ) -> tuple[str, Usage]: ...
+
+
+_THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+class OpenAICompatChat:
+    """A self-hosted model behind an OpenAI-compatible /chat/completions
+    (Ollama, llama.cpp server, vLLM, MLX). No per-call cost: usage is tokens."""
+
+    name = SELF_HOSTED
+
+    def __init__(self, base_url: str, model: str, http: Optional[httpx.AsyncClient] = None):
+        self.base_url = base_url.rstrip("/")
+        self.model = model
+        self._http = http
+
+    async def chat(self, system: str, messages: list[dict], max_tokens: int):
+        msgs = [{"role": "system", "content": system}, *messages]
+        if "qwen3" in self.model.lower() and msgs[-1]["role"] == "user":
+            # Qwen3's switch for answering without a long hidden reasoning pass.
+            msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + " /no_think"}
+        payload = {"model": self.model, "messages": msgs, "max_tokens": max_tokens,
+                   "temperature": 0.3, "stream": False}
+        http = self._http or httpx.AsyncClient(timeout=120)
+        try:
+            resp = await http.post(f"{self.base_url}/chat/completions", json=payload)
+        except httpx.HTTPError as e:
+            raise ProviderError(f"chat model unreachable: {type(e).__name__}") from e
+        finally:
+            if self._http is None:
+                await http.aclose()
+        if resp.status_code != 200:
+            raise ProviderError(f"chat model HTTP {resp.status_code}: {resp.text[:200]}")
+        data = resp.json()
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
+        text = _THINK.sub("", text).strip()
+        if not text:
+            raise InvalidOutput("chat model returned an empty answer")
+        tokens = data.get("usage") or {}
+        units = float(tokens.get("prompt_tokens", 0)) + float(tokens.get("completion_tokens", 0))
+        return text, Usage(SELF_HOSTED, units)
+
+
+def get_chat_provider() -> Optional[ChatProvider]:
+    """None when no chat model is configured."""
+    if not settings.AI_CHAT_URL:
+        return None
+    return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL)

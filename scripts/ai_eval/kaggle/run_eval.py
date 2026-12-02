@@ -203,7 +203,8 @@ async def run_book(ins, rt, chapters, sink, skipped):
             continue
         cast = ins.merge_characters(cast_groups)
         t = time.time()
-        rec = {"book": c["book"], "chapter": c["chapter"], "chapter_title": c["chapter_title"]}
+        rec = {"book": c["book"], "chapter": c["chapter"], "chapter_title": c["chapter_title"],
+               "prompt_version": getattr(ins, "PROMPT_VERSION", None)}
         try:
             story = await ins.analyse_story(rt, c["paragraphs"], cast)
         except Exception as e:  # keep going; failures are part of the score
@@ -329,8 +330,10 @@ class FakeRuntime(Runtime):
             idx = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
             return {"speakers": [{"p": i, "name": "Holmes"} for i in idx]}
         if "characters" in props:
+            n = len(re.findall(r"^\[Section \d+\]$", user, re.M))
             return {"summary": "Something happened.", "mood_tags": ["night"], "story": True,
-                    "characters": [{"name": "Holmes", "aliases": []}]}
+                    "characters": [{"name": "Holmes", "aliases": []}],
+                    "sections": [f"Section {k} happened." for k in range(1, n + 1)]}
         return {"summary": "Combined."}
 
 

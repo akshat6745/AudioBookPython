@@ -1,11 +1,14 @@
 """Chapter insights: one model pass per chapter, shared by every listener.
 
-Produces `chapter_insights` (summary, characters, speakers, mood_tags). Two
-kinds of call:
+Produces `chapter_insights` (summary, sections, characters, speakers,
+mood_tags). Two kinds of call:
 
 1. Story pass over the whole chapter (split into parts past ~5k tokens):
-   summary, characters, moods. Multi-part chapters get one more small call
-   that writes the summary from the part summaries.
+   summary, characters, moods, and one short summary per section (~1,500
+   words, cut at scene breaks where possible; a section's `end` is its last
+   paragraph index), so "so far in this chapter" can stop at the listener's
+   paragraph. Multi-part chapters get one more small call that writes the
+   summary from the part summaries.
 2. Speaker pass over only the paragraphs that contain quotes, each with one
    line of context. Roughly halves the tokens versus sending everything twice.
 
@@ -28,7 +31,7 @@ from app.services.ai.provider import InvalidOutput
 
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
-PROMPT_VERSION = 2  # 2: story flag; characters/speakers grounded in the text
+PROMPT_VERSION = 3  # 2: story flag, grounding; 3: section summaries
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -47,6 +50,12 @@ STORY_MAX_TOKENS = 1000
 CONTEXT_CHARS = 200
 MAX_CAST_IN_PROMPT = 60
 SUMMARY_MAX_WORDS = 80
+SECTION_MAX_WORDS = 40
+# Section length in words: aim for SECTION_WORDS, cut at a scene break between
+# SECTION_MIN_WORDS and SECTION_MAX_LEN_WORDS when there is one.
+SECTION_WORDS = 1500
+SECTION_MIN_WORDS = 900
+SECTION_MAX_LEN_WORDS = 2200
 
 _QUOTE = re.compile(r'["“”«»]')
 
@@ -72,8 +81,9 @@ STORY_SCHEMA = {
         },
         "mood_tags": {"type": "array", "items": {"type": "string", "enum": list(MOODS)}},
         "story": {"type": "boolean"},
+        "sections": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["summary", "characters", "mood_tags", "story"],
+    "required": ["summary", "characters", "mood_tags", "story", "sections"],
 }
 
 SPEAKER_SCHEMA = {
@@ -109,7 +119,10 @@ STORY_SYSTEM = (
     "- story: false when this text is not part of the story itself: title page, "
     "copyright, contents, dedication, a preface or introduction by someone else, "
     "acknowledgements, about the author, adverts, a licence, or a part-title page "
-    "holding only an epigraph. Otherwise true."
+    "holding only an epigraph. Otherwise true.\n"
+    "- sections: the text is divided by [Section n] markers. One entry per marker, in "
+    f"order: at most {SECTION_MAX_WORDS} words, past tense, only what happens in that "
+    "section, nothing from later sections."
 )
 
 SPEAKER_SYSTEM = (
@@ -137,7 +150,9 @@ def _trim_words(text: str, n: int = SUMMARY_MAX_WORDS) -> str:
     return text if len(words) <= n else " ".join(words[:n]).rstrip(",;:") + "…"
 
 
-def validate_story(out: dict) -> dict:
+def validate_story(out: dict, n_sections: int = 0) -> dict:
+    """`n_sections`: how many [Section n] markers the text had; the answer
+    must have exactly that many section summaries (0 = don't check)."""
     summary = _clean_str(out.get("summary"), 2000)
     if not summary:
         raise InvalidOutput("story: missing summary")
@@ -164,8 +179,18 @@ def validate_story(out: dict) -> dict:
         if m in MOODS and m not in mood_tags:
             mood_tags.append(m)
     story = out.get("story", True)
+    sections: list[str] = []
+    if n_sections:
+        raw = out.get("sections")
+        if not isinstance(raw, list) or len(raw) != n_sections:
+            got = len(raw) if isinstance(raw, list) else type(raw).__name__
+            raise InvalidOutput(f"story: expected {n_sections} sections, got {got}")
+        sections = [_trim_words(_clean_str(x, 1000), SECTION_MAX_WORDS) for x in raw]
+        if story is not False and not all(sections):
+            raise InvalidOutput("story: empty section summary")
     return {"summary": _trim_words(summary), "characters": characters,
-            "mood_tags": mood_tags[:3], "story": story is not False}
+            "mood_tags": mood_tags[:3], "story": story is not False,
+            "sections": sections}
 
 
 def validate_speakers(out: dict, allowed: set[int]) -> dict[int, str]:
@@ -211,6 +236,50 @@ def split_parts(items: list[str], limit: int, max_items: int | None = None) -> l
     if cur:
         parts.append(cur)
     return parts
+
+
+_SCENE_BREAK = re.compile(r"^[\s*#~•·_=—–-]{1,20}$|^(?:\*\s*){3,}$")
+
+
+def is_scene_break(text: str) -> bool:
+    """A paragraph that only separates scenes: '* * *', '#', '~~~', '—'."""
+    t = text.strip()
+    return bool(t) and len(t) <= 20 and bool(_SCENE_BREAK.match(t))
+
+
+def split_sections(paragraphs: list[str]) -> list[tuple[int, int]]:
+    """Consecutive (start, end) paragraph ranges, end inclusive, of about
+    SECTION_WORDS words. A section ends just before a scene break once it has
+    SECTION_MIN_WORDS; past SECTION_WORDS it ends at once unless a break is
+    coming before SECTION_MAX_LEN_WORDS. A short tail joins the last section."""
+    n = len(paragraphs)
+    if not n:
+        return []
+    words = [len(p.split()) for p in paragraphs]
+
+    def break_ahead(j: int, budget: int) -> bool:
+        while j < n and budget > 0:
+            if is_scene_break(paragraphs[j]):
+                return True
+            budget -= words[j]
+            j += 1
+        return False
+
+    sections: list[tuple[int, int]] = []
+    start = size = 0
+    for i in range(n - 1):
+        size += words[i]
+        if ((size >= SECTION_MIN_WORDS and is_scene_break(paragraphs[i + 1]))
+                or size >= SECTION_MAX_LEN_WORDS
+                or (size >= SECTION_WORDS
+                    and not break_ahead(i + 1, SECTION_MAX_LEN_WORDS - size))):
+            sections.append((start, i))
+            start, size = i + 1, 0
+    if sections and sum(words[start:]) < SECTION_MIN_WORDS // 2:
+        sections[-1] = (sections[-1][0], n - 1)
+    else:
+        sections.append((start, n - 1))
+    return sections
 
 
 # Words that don't identify anyone on their own ("Mr. Bennet" must not match
@@ -324,20 +393,29 @@ load_paragraphs: Callable[[Any, Job], Awaitable[list[str]]] = _load_paragraphs
 # ── The job handler ───────────────────────────────────────────────────────────
 
 async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
-    """Summary, characters and moods. Parts of a long chapter run concurrently."""
+    """Summary, section summaries, characters and moods. Parts of a long
+    chapter run concurrently; parts are made of whole sections."""
     cast_line = _cast_line(cast)
-    parts = split_parts(paragraphs, PART_CHARS)
+    sections = split_sections(paragraphs)
+    section_texts = ["\n\n".join(paragraphs[a:b + 1]) for a, b in sections]
+    parts = split_parts(section_texts, PART_CHARS)  # lists of section indexes
 
     def prompt(n: int, part: list[int]) -> str:
         label = f"Part {n} of {len(parts)} of the chapter." if len(parts) > 1 else "The chapter."
-        text = "\n\n".join(paragraphs[i] for i in part)
+        text = "\n\n".join(f"[Section {k}]\n\n{section_texts[j]}"
+                            for k, j in enumerate(part, 1))
         return f"{cast_line}\n\n{label}\n\n{text}"
 
     stories = await asyncio.gather(*(
         _call_validated(rt, STORY_SYSTEM, prompt(n, part), STORY_SCHEMA,
-                        STORY_MAX_TOKENS, validate_story)
+                        STORY_MAX_TOKENS + 60 * len(part),
+                        lambda out, k=len(part): validate_story(out, k))
         for n, part in enumerate(parts, 1)
     ))
+    section_rows = [
+        {"end": sections[j][1], "summary": summ}
+        for part, st in zip(parts, stories) for j, summ in zip(part, st["sections"])
+    ]
     if len(stories) == 1:
         summary = stories[0]["summary"]
     else:
@@ -347,7 +425,8 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
         )
     is_story = any(s["story"] for s in stories)
     if not is_story:
-        return {"summary": summary, "characters": [], "mood_tags": [], "story": False}
+        return {"summary": summary, "characters": [], "mood_tags": [], "story": False,
+                "sections": []}
     characters = merge_characters([cast, *[s["characters"] for s in stories]])
     # Keep only who the model saw in this chapter AND whose name is in its
     # text: models re-list the known cast, and invent labels ("The narrator").
@@ -362,7 +441,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]
     return {"summary": summary, "characters": characters, "mood_tags": moods[:3],
-            "story": True}
+            "story": True, "sections": section_rows}
 
 
 async def analyse_speakers(
@@ -419,10 +498,11 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     result = await analyse(rt, paragraphs, cast)
     await rt.ai_db.execute(
         "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
-        "characters, speakers, mood_tags, is_story, model, prompt_version) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             job.novel_id, job.chapter_number, result["summary"],
+            json.dumps(result.get("sections") or [], ensure_ascii=False),
             json.dumps(result["characters"], ensure_ascii=False),
             json.dumps({str(k): v for k, v in sorted(result["speakers"].items())},
                        ensure_ascii=False),

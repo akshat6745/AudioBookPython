@@ -4,12 +4,18 @@ Spoiler safety is the server's job: every per-user read is limited by the
 user's *server* progress, never by anything the client sends.
 """
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
 
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.api.novels import resolve_novel_id
 from app.core.d1_client import get_ai_db, get_d1_client
+from app.core.settings import settings
+from app.services.ai import ask as ask_service
 from app.services.ai import config as ai_config
+from app.services.ai.provider import get_chat_provider
 
 router = APIRouter()
 
@@ -24,10 +30,11 @@ async def ai_status(caller: AuthenticatedUser = Depends(get_current_user)):
 
 @router.get("/ai/recap")
 async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_user)):
-    """Summaries of up to 3 chapters before the caller's current chapter.
-
-    The current chapter is never included (the listener is part-way through
-    it). 204 when there's nothing to say yet; the app then shows nothing.
+    """Summaries of up to 3 chapters before the caller's current chapter, plus
+    "so far in this chapter": the current chapter's section summaries for
+    sections that end before the caller's saved paragraph. Never anything
+    from the paragraph being heard or later. 204 when there's nothing to say
+    yet; the app then shows nothing.
     """
     if not ai_config.enabled("recap"):
         raise HTTPException(status_code=404, detail="Recap is not enabled")
@@ -38,7 +45,7 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
     novel_id = await resolve_novel_id(d1, novel, username=caller.username)
 
     rows = await d1.query(
-        "SELECT up.chapter_number, up.updated_at FROM user_progress up "
+        "SELECT up.chapter_number, up.paragraph_index, up.updated_at FROM user_progress up "
         "JOIN users u ON u.id = up.user_id WHERE u.username = ? AND up.novel_id = ?",
         [caller.username, novel_id],
     )
@@ -58,9 +65,23 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
         [novel_id, max(1, current - 2 * RECAP_CHAPTERS), current, RECAP_CHAPTERS],
     )
     insights = list(reversed(insights))
-    if not insights:
+    paragraph = rows[0].get("paragraph_index") or 0
+    so_far: list[str] = []
+    if paragraph > 0:
+        cur = await get_ai_db().query(
+            "SELECT sections FROM chapter_insights WHERE novel_id = ? AND chapter_number = ? "
+            "AND is_story = 1",
+            [novel_id, current],
+        )
+        if cur:
+            try:
+                so_far = [s["summary"] for s in json.loads(cur[0]["sections"] or "[]")
+                          if int(s["end"]) < paragraph and s.get("summary")]
+            except (TypeError, ValueError, KeyError):
+                so_far = []
+    if not insights and not so_far:
         return Response(status_code=204)
-    nums = [r["chapter_number"] for r in insights]
+    nums = [r["chapter_number"] for r in insights] + [current]
     titles = {
         r["chapter_number"]: r.get("title")
         for r in await d1.query(
@@ -78,4 +99,65 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
              "summary": r["summary"]}
             for r in insights
         ],
+        "soFar": {
+            "chapterNumber": current,
+            "title": titles.get(current),
+            "paragraphIndex": paragraph,
+            "sections": so_far,
+        } if so_far else None,
+    }
+
+
+class AskTurn(BaseModel):
+    question: str = Field(max_length=ask_service.MAX_QUESTION_CHARS)
+    answer: str = Field(max_length=4000)
+
+
+class AskRequest(BaseModel):
+    novel: str
+    question: str = Field(min_length=1, max_length=ask_service.MAX_QUESTION_CHARS)
+    # Earlier turns of this conversation, for follow-ups ("and her brother?").
+    history: list[AskTurn] = Field(default_factory=list, max_length=10)
+
+
+def _read_paragraphs(r2_key: str):
+    from app.services.cloudflare_service import get_chapter_paragraphs
+    return get_chapter_paragraphs(r2_key)
+
+
+@router.post("/ai/ask")
+async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_current_user)):
+    """Answer a question from the story so far: nothing past the caller's
+    saved chapter and paragraph is ever given to the model."""
+    if not ai_config.enabled("ask"):
+        raise HTTPException(status_code=404, detail="Ask is not enabled")
+    d1 = get_d1_client()
+    novel_id = await resolve_novel_id(d1, request.novel, username=caller.username)
+    rows = await d1.query(
+        "SELECT u.id AS user_id, up.chapter_number, up.paragraph_index FROM users u "
+        "JOIN user_progress up ON up.user_id = u.id WHERE u.username = ? AND up.novel_id = ?",
+        [caller.username, novel_id],
+    )
+    if not rows:
+        raise HTTPException(status_code=409, detail="Start listening first, then ask.")
+    pos = ask_service.Position(int(rows[0]["chapter_number"]),
+                               int(rows[0].get("paragraph_index") or 0))
+    try:
+        result = await ask_service.ask(
+            ai_db=get_ai_db(), d1=d1, chat=get_chat_provider(), novel_id=novel_id,
+            user_id=rows[0]["user_id"], pos=pos, question=request.question.strip(),
+            history=[t.model_dump() for t in request.history],
+            read_paragraphs=_read_paragraphs, daily_limit=settings.AI_ASK_DAILY_LIMIT,
+        )
+    except ask_service.QuotaExceeded:
+        raise HTTPException(status_code=429,
+                            detail="That's all the questions for today. Back tomorrow!")
+    except ask_service.ModelUnavailable:
+        raise HTTPException(status_code=503,
+                            detail="The story model isn't running right now.")
+    return {
+        "answer": result.answer,
+        "source": result.source,
+        "chapters": result.chapters,
+        "position": {"chapter": pos.chapter, "paragraph": pos.paragraph},
     }

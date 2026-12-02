@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     # false: progress saves still queue AI jobs, but this server doesn't run
     # them (local demo without a model, or a worker-less deployment).
     AI_RUN_JOBS: bool = True
+    # "Ask the book": a self-hosted chat model behind an OpenAI-compatible API
+    # (Ollama: http://127.0.0.1:11434/v1). Unset = Ask answers only from
+    # stored data (glossary) and reports the model as unavailable.
+    AI_CHAT_URL: Optional[str] = None
+    AI_CHAT_MODEL: str = "qwen3:4b"
+    # Questions per user per UTC day that reach the model.
+    AI_ASK_DAILY_LIMIT: int = 10
 
     # Local development only: a folder for a SQLite database and chapter files
     # standing in for Cloudflare D1 and R2. Unset in production.

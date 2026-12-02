@@ -26,7 +26,6 @@ import os
 import sys
 from collections import Counter, defaultdict
 
-PROMPT_VERSION = 2
 
 
 def _digest(paragraphs) -> str:
@@ -96,15 +95,19 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                     counts["text_differs"] += 1
                     continue
             speakers = {str(int(k) + shift): v for k, v in (rec.get("speakers") or {}).items()}
+            sections = [{"end": int(x["end"]) + shift, "summary": x["summary"]}
+                        for x in rec.get("sections") or []]
             await ai_db.execute(
                 "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
-                "characters, speakers, mood_tags, is_story, model, prompt_version) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [novel_id, chapter, rec.get("summary") or "",
+                 json.dumps(sections, ensure_ascii=False),
                  json.dumps(rec.get("characters") or [], ensure_ascii=False),
                  json.dumps(speakers, ensure_ascii=False),
                  json.dumps(rec.get("mood_tags") or []),
-                 int(rec.get("story", True) is not False), label, PROMPT_VERSION],
+                 int(rec.get("story", True) is not False), label,
+                 rec.get("prompt_version") or (3 if "sections" in rec else 2)],
             )
             await ai_db.execute(
                 "INSERT OR REPLACE INTO ai_jobs (novel_id, chapter_number, priority, status, "

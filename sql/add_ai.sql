@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS chapter_insights (
     novel_id        TEXT NOT NULL,
     chapter_number  INTEGER NOT NULL,
     summary         TEXT NOT NULL,      -- <= 80 words, nothing past this chapter
+    sections        TEXT NOT NULL DEFAULT '[]',  -- JSON [{end: last paragraph index, summary}] in order
     characters      TEXT NOT NULL,      -- JSON [{name, aliases[], role, voice_hint}]
     speakers        TEXT NOT NULL,      -- JSON {paragraph_index: name}
     mood_tags       TEXT NOT NULL,      -- JSON, from the fixed list of 12
@@ -55,4 +56,16 @@ CREATE TABLE IF NOT EXISTS ai_quota (
     day             TEXT NOT NULL,
     asks            INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, day)
+);
+
+-- Ask the book: full-text index of chapter paragraphs, filled lazily up to
+-- the asker's chapter (never past it is needed: retrieval is filtered anyway).
+CREATE VIRTUAL TABLE IF NOT EXISTS chapter_fts USING fts5(
+    novel_id UNINDEXED, chapter_number UNINDEXED, paragraph_index UNINDEXED,
+    text, tokenize='porter');
+
+CREATE TABLE IF NOT EXISTS chapter_fts_done (
+    novel_id        TEXT NOT NULL,
+    chapter_number  INTEGER NOT NULL,
+    PRIMARY KEY (novel_id, chapter_number)
 );

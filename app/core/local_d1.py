@@ -21,6 +21,9 @@ def apply_schema(db: sqlite3.Connection) -> None:
     if "paragraph_index" not in cols:  # older schema files lack it
         db.execute("ALTER TABLE user_progress ADD COLUMN paragraph_index INTEGER")
     db.executescript((SQL_DIR / "add_ai.sql").read_text())
+    cols = {r[1] for r in db.execute("PRAGMA table_info(chapter_insights)")}
+    if "sections" not in cols:  # local files made before section summaries
+        db.execute("ALTER TABLE chapter_insights ADD COLUMN sections TEXT NOT NULL DEFAULT '[]'")
     db.commit()
 
 

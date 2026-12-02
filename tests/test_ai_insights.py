@@ -72,8 +72,10 @@ class ScriptedProvider:
             return {"summary": "Combined summary."}, usage
         part = re.search(r"Part (\d+) of", user)
         tag = part.group(1) if part else "1"
+        n_sections = len(re.findall(r"^\[Section \d+\]$", user, re.M))
         return {
             "summary": " ".join(["word"] * self.summary_words),
+            "sections": [f"Section {tag}.{k} happened." for k in range(1, n_sections + 1)],
             "characters": [
                 {"name": "Mara", "aliases": [], "role": "courier",
                  "voice_hint": "young woman, tired"},
@@ -174,7 +176,11 @@ def test_no_speaker_call_without_dialogue(d1, _setup):
 
 
 def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
-    monkeypatch.setattr(insights, "PART_CHARS", 200)  # two paragraphs per part
+    monkeypatch.setattr(insights, "PART_CHARS", 200)  # one section per part
+    # Sections of two paragraphs (~20 words each pair).
+    monkeypatch.setattr(insights, "SECTION_WORDS", 15)
+    monkeypatch.setattr(insights, "SECTION_MIN_WORDS", 10)
+    monkeypatch.setattr(insights, "SECTION_MAX_LEN_WORDS", 25)
     _setup[("book", 1)] = [f"Paragraph {i}: Mara met Tomas and Part{i // 2 + 1} Person. "
                            + "x" * 40 for i in range(6)]
     p = ScriptedProvider()
@@ -186,6 +192,11 @@ def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
     assert row["summary"] == "Combined summary."
     names = [c["name"] for c in json.loads(row["characters"])]
     assert names == ["Mara", "Tomas", "Part1 Person", "Part2 Person", "Part3 Person"]
+    assert json.loads(row["sections"]) == [
+        {"end": 1, "summary": "Section 1.1 happened."},
+        {"end": 3, "summary": "Section 2.1 happened."},
+        {"end": 5, "summary": "Section 3.1 happened."},
+    ]
 
 
 def test_dialogue_heavy_chapter_is_split_so_speaker_json_fits(d1, _setup, monkeypatch):
@@ -419,3 +430,75 @@ def test_ai_tables_in_a_separate_database(d1, monkeypatch):
     assert run(jobs.run_once(rt)) == "done"
     assert ai_db.rows("SELECT count(*) AS n FROM chapter_insights WHERE chapter_number = 9")[0]["n"] == 1
     assert d1.rows("SELECT count(*) AS n FROM chapter_insights")[0]["n"] == 0
+
+
+# ── Sections ──────────────────────────────────────────────────────────────────
+
+def _words(n):
+    return " ".join(["w"] * n)
+
+
+def test_sections_cut_at_scene_breaks_and_by_length(monkeypatch):
+    monkeypatch.setattr(insights, "SECTION_WORDS", 100)
+    monkeypatch.setattr(insights, "SECTION_MIN_WORDS", 60)
+    monkeypatch.setattr(insights, "SECTION_MAX_LEN_WORDS", 150)
+    # 70 words then a break: ends before the break. Then 3 + 40 * 4 words and
+    # no break in reach: cut once past 100 words.
+    paras = [_words(70), "* * *", _words(40), _words(40), _words(40), _words(40)]
+    assert insights.split_sections(paras) == [(0, 0), (1, 4), (5, 5)]
+    # Past 100 words but a break is coming within 150: wait for it.
+    paras = [_words(60), _words(50), _words(20), "#", _words(80)]
+    assert insights.split_sections(paras) == [(0, 2), (3, 4)]
+    # A short tail joins the previous section.
+    assert insights.split_sections([_words(50)] * 4 + [_words(20)]) == [(0, 1), (2, 4)]
+    assert insights.split_sections([]) == []
+    assert insights.split_sections(["Short."]) == [(0, 0)]
+
+
+def test_scene_break_detection():
+    for t in ("* * *", "***", "#", "~", "—", "- - -", "• • •"):
+        assert insights.is_scene_break(t), t
+    for t in ("Chapter 2", "Mara left.", "", "I"):
+        assert not insights.is_scene_break(t), t
+
+
+def test_wrong_number_of_sections_is_invalid():
+    out = {"summary": "s", "characters": [], "mood_tags": [], "story": True,
+           "sections": ["a"]}
+    with pytest.raises(insights.InvalidOutput):
+        insights.validate_story(out, 2)
+    assert insights.validate_story({**out, "sections": ["a", "b"]}, 2)["sections"] == ["a", "b"]
+
+
+def _seed_sections(d1, chapter=5):
+    sections = [{"end": 3, "summary": "Mara arrived."}, {"end": 7, "summary": "Tomas warned her."},
+                {"end": 12, "summary": "SECRET: the gate fell."}]
+    d1.db.execute("UPDATE chapter_insights SET sections = ? WHERE chapter_number = ?",
+                  [json.dumps(sections), chapter])
+    d1.db.commit()
+
+
+def test_recap_so_far_stops_before_the_paragraph_being_heard(d1):
+    _seed_insights(d1)
+    _seed_sections(d1, 5)
+    for paragraph, want in ((0, None), (3, None), (4, ["Mara arrived."]),
+                            (7, ["Mara arrived."]), (8, ["Mara arrived.", "Tomas warned her."])):
+        d1.db.execute("INSERT OR REPLACE INTO user_progress (user_id, novel_id, chapter_number, "
+                      "paragraph_index) VALUES ('u1', 'book', 5, ?)", [paragraph])
+        d1.db.commit()
+        out = run(ai_api.ai_recap("book", caller=_reader()))
+        got = out["soFar"]["sections"] if out["soFar"] else None
+        assert got == want, paragraph
+        assert "SECRET" not in json.dumps(out["soFar"] or {})
+
+
+def test_recap_with_only_so_far_is_not_empty(d1):
+    _seed_insights(d1, upto=1)
+    d1.db.execute("UPDATE chapter_insights SET is_story = 1, summary = 'Ch1.' WHERE chapter_number = 1")
+    _seed_sections(d1, 1)
+    d1.db.execute("INSERT OR REPLACE INTO user_progress (user_id, novel_id, chapter_number, "
+                  "paragraph_index) VALUES ('u1', 'book', 1, 5)")
+    d1.db.commit()
+    out = run(ai_api.ai_recap("book", caller=_reader()))
+    assert out["chapters"] == [] and out["soFar"]["sections"] == ["Mara arrived."]
+    assert out["soFar"]["title"] == "Chapter title 1"
