@@ -18,7 +18,9 @@ the offline install, the model files and the data path with a fake model).
 Zero GPU waste: vLLM installs offline with uv from the wheels cache notebook
 and the model loads from the weights cache notebook (both built on CPU).
 Caches are looked up at fixed depths, never by a recursive search: walking a
-mounted cache tree took minutes. Nothing is
+mounted cache tree took minutes. Inputs are a remote FUSE mount: vLLM's random
+reads of the 16 GB checkpoint there never finished, so the weights are first
+copied to local disk with parallel sequential reads, overlapping the install. Nothing is
 downloaded here; a missing cache stops the run at once.
 
 Speed: the story call is the only chain (its characters feed the next
@@ -258,9 +260,9 @@ async def eval_model(ins, key, books):
     repo, extra, rates = MODELS[key]
     os.makedirs(OUT, exist_ok=True)
     log_path = f"{OUT}/{key}.log"
-    proc = start_server(model_dir(key), extra, log_path)
+    proc = start_server(STAGED[key]["path"], extra, log_path)
     t0 = time.time()
-    summary = {"model": key, "repo": repo}
+    summary = {"model": key, "repo": repo, "staged": STAGED[key]}
     try:
         if not wait_ready(proc):
             summary["error"] = "server failed to start in time (see log)"
@@ -338,6 +340,77 @@ def check_caches(keys):
 
 
 IMAGE_TORCH = None
+LOCAL_MODELS = os.environ.get("EVAL_LOCAL_MODELS", "/tmp/models")
+STAGED = {}  # key -> {"path", "seconds", "gb", "error"}
+
+
+def _copy_file_parallel(src, dst, threads=16, chunk=64 << 20):
+    """Sequential ranged reads in parallel: fast on FUSE, unlike random reads."""
+    from concurrent.futures import ThreadPoolExecutor
+    size = os.path.getsize(src)
+    fin = os.open(src, os.O_RDONLY)
+    fout = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.ftruncate(fout, size)
+
+    def part(off):
+        n = min(chunk, size - off)
+        while n:
+            buf = os.pread(fin, n, off)
+            if not buf:
+                raise IOError(f"short read at {off} in {src}")
+            os.pwrite(fout, buf, off)
+            off += len(buf)
+            n -= len(buf)
+
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            list(pool.map(part, range(0, size, chunk)))
+    finally:
+        os.close(fin)
+        os.close(fout)
+    return size
+
+
+def stage_model(key):
+    """Copy a cached model to local disk; records timing in STAGED[key]."""
+    import shutil
+    t = time.time()
+    src, dst = model_dir(key), os.path.join(LOCAL_MODELS, key)
+    try:
+        os.makedirs(dst, exist_ok=True)
+        total = 0
+        for name in sorted(os.listdir(src)):
+            a, b = os.path.join(src, name), os.path.join(dst, name)
+            if os.path.isdir(a):
+                shutil.copytree(a, b, dirs_exist_ok=True)
+            elif os.path.getsize(a) > (256 << 20):
+                total += _copy_file_parallel(a, b)
+            else:
+                shutil.copy2(a, b)
+                total += os.path.getsize(a)
+        for name in os.listdir(src):  # a short copy must never reach vLLM
+            a = os.path.join(src, name)
+            if os.path.isfile(a) and os.path.getsize(a) != os.path.getsize(os.path.join(dst, name)):
+                raise IOError(f"size mismatch for {name}")
+        secs = time.time() - t
+        STAGED[key] = {"path": dst, "seconds": round(secs), "gb": round(total / 1e9, 2),
+                       "gb_per_s": round(total / 1e9 / max(secs, 0.001), 2)}
+    except Exception as e:
+        STAGED[key] = {"error": f"{type(e).__name__}: {e}"[:300], "seconds": round(time.time() - t)}
+    print(f"staged {key}: {json.dumps(STAGED[key])}", flush=True)
+
+
+def machine_report():
+    import shutil
+    free = {p: round(shutil.disk_usage(p).free / 1e9, 1)
+            for p in ("/tmp", "/kaggle/working") if os.path.isdir(p)}
+    mem = {}
+    if os.path.exists("/proc/meminfo"):
+        for line in open("/proc/meminfo"):
+            k, v = line.split(":")
+            if k in ("MemTotal", "MemAvailable"):
+                mem[k] = round(int(v.split()[0]) / 1e6, 1)
+    return {"disk_free_gb": free, "ram_gb": mem}
 
 
 def install_offline(wd):
@@ -356,9 +429,21 @@ def install_offline(wd):
 def main():
     keys = [k for k in os.environ.get("EVAL_MODELS", ",".join(ORDER)).split(",") if k]
     wd = check_caches(keys)
+    import threading
+    print("machine " + json.dumps(machine_report()), flush=True)
+    # Copy weights to local disk while vLLM installs (network vs CPU/disk bound).
+    stagers = [threading.Thread(target=stage_model, args=(k,)) for k in keys]
+    for th in stagers:
+        th.start()
     if not DRY:
         sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
     install_seconds = install_offline(wd)
+    for th in stagers:
+        th.join()
+    bad = [k for k in keys if "error" in STAGED.get(k, {"error": "missing"})]
+    if bad:
+        print("STOP: staging failed for " + ", ".join(bad), flush=True)
+        sys.exit(1)
     print(f"setup {time.time() - T0:.0f}s (install {install_seconds}s)", flush=True)
     ins = load_insights()
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
@@ -408,8 +493,10 @@ def dry_run(ins, keys, books, install_seconds):
     if cli.returncode or vllm.__version__ != "0.34.0":
         print("DRY RUN FAILED " + json.dumps(report), flush=True)
         sys.exit(1)
+    report["machine_after"] = machine_report()
     for k in keys:
-        d = model_dir(k)
+        d = STAGED[k]["path"]
+        report[f"staged_{k}"] = STAGED[k]
         AutoConfig.from_pretrained(d, local_files_only=True)
         tok = AutoTokenizer.from_pretrained(d, local_files_only=True)
         weights = glob.glob(os.path.join(d, "*.safetensors"))
