@@ -193,11 +193,9 @@ def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
     assert row["summary"] == "Combined summary."
     names = [c["name"] for c in json.loads(row["characters"])]
     assert names == ["Mara", "Tomas", "Part1 Person", "Part2 Person", "Part3 Person"]
-    assert json.loads(row["sections"]) == [
-        {"end": 1, "summary": "Section 1.1 happened."},
-        {"end": 3, "summary": "Section 2.1 happened."},
-        {"end": 5, "summary": "Section 3.1 happened."},
-    ]
+    # One section per part: each section's summary is its part's summary.
+    assert [x["end"] for x in json.loads(row["sections"])] == [1, 3, 5]
+    assert all(x["summary"].startswith("word word") for x in json.loads(row["sections"]))
 
 
 def test_dialogue_heavy_chapter_is_split_so_speaker_json_fits(d1, _setup, monkeypatch):
@@ -463,12 +461,38 @@ def test_scene_break_detection():
         assert not insights.is_scene_break(t), t
 
 
-def test_wrong_number_of_sections_is_invalid():
-    out = {"summary": "s", "characters": [], "mood_tags": [], "story": True,
-           "sections": ["a"]}
-    with pytest.raises(insights.InvalidOutput):
-        insights.validate_story(out, 2)
-    assert insights.validate_story({**out, "sections": ["a", "b"]}, 2)["sections"] == ["a", "b"]
+def test_section_summaries_never_fail_the_chapter():
+    base = {"summary": "s", "characters": [], "mood_tags": [], "story": True}
+    v = insights.validate_story
+    # Matched by number; extra or duplicate entries ignored (the model split a section).
+    out = v({**base, "sections": [{"n": 2, "summary": "b"}, {"n": 1, "summary": "a"},
+                                  {"n": 3, "summary": "extra"}, {"n": 1, "summary": "dup"}]}, 2)
+    assert out["sections"] == ["a", "b"]
+    assert v({**base, "sections": ["a", "b"]}, 2)["sections"] == ["a", "b"]
+    # Wrong or missing: no sections, but the chapter is valid.
+    assert v({**base, "sections": ["a", "b", "c"]}, 2)["sections"] is None
+    assert v({**base, "sections": [{"n": 1, "summary": "a"}]}, 2)["sections"] is None
+    assert v(base, 2)["sections"] is None and v(base, 2)["summary"] == "s"
+
+
+def test_bad_sections_keep_the_chapter_and_the_sections_before(d1, _setup, monkeypatch):
+    monkeypatch.setattr(insights, "PART_CHARS", 600)  # two sections per part
+    monkeypatch.setattr(insights, "SECTION_WORDS", 15)
+    monkeypatch.setattr(insights, "SECTION_MIN_WORDS", 10)
+    monkeypatch.setattr(insights, "SECTION_MAX_LEN_WORDS", 25)
+    # 12 paragraphs of 6 words: sections of 3 paragraphs, two sections per part.
+    _setup[("book", 1)] = [f"Paragraph {i}: Mara met Tomas. " + "x" * 40 for i in range(12)]
+
+    class SecondPartSplits(ScriptedProvider):
+        async def complete(self, system, user, schema, max_tokens):
+            out, usage = await super().complete(system, user, schema, max_tokens)
+            if "Part 2 of" in user:
+                out["sections"] = ["one", "two", "three"]  # split a section: unusable
+            return out, usage
+
+    assert _process(d1, SecondPartSplits(), 1) == "done"
+    ends = [x["end"] for x in json.loads(_row(d1, 1)["sections"])]
+    assert ends == [2, 5]  # part 1's sections kept, nothing from the bad part on
 
 
 def _seed_sections(d1, chapter=5):

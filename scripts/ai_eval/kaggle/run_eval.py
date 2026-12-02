@@ -515,6 +515,18 @@ def dry_run(ins, keys, books, install_seconds):
         weights = glob.glob(os.path.join(d, "*.safetensors"))
         report[k] = {"dir": d, "safetensors": len(weights),
                      "chat_template": bool(tok.chat_template)}
+        # vLLM compiles response_format json_schema with xgrammar: prove every
+        # analysis schema (length limits included) compiles, on CPU.
+        try:
+            import xgrammar as xgr
+            compiler = xgr.GrammarCompiler(xgr.TokenizerInfo.from_huggingface(tok))
+            for name in ("STORY_SCHEMA", "SPEAKER_SCHEMA", "SUMMARY_SCHEMA"):
+                compiler.compile_json_schema(json.dumps(getattr(ins, name)))
+            report[k]["schemas_compile"] = "ok"
+        except Exception as e:  # noqa: BLE001
+            report[k]["schemas_compile"] = f"{type(e).__name__}: {e}"[:300]
+            print("DRY RUN FAILED " + json.dumps(report), flush=True)
+            sys.exit(1)
     rt = FakeRuntime()
     small = {b: v[:2] for b, v in books.items()}
     skipped = {}

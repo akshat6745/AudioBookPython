@@ -62,29 +62,43 @@ _QUOTE = re.compile(r'["“”«»]')
 
 # ── Schemas (sent to the model's JSON mode and enforced here) ────────────────
 
+# Length limits are enforced while the model generates (Ollama and vLLM guided
+# decoding), so a field that starts repeating itself is cut short instead of
+# using up max_tokens and truncating the JSON. Validation trims further.
+_TEXT = lambda n: {"type": "string", "maxLength": n}  # noqa: E731
+
 STORY_SCHEMA = {
     "type": "object",
     "properties": {
-        "summary": {"type": "string"},
+        "summary": _TEXT(700),
         "characters": {
             "type": "array",
+            "maxItems": 30,
             "items": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string"},
-                    "aliases": {"type": "array", "items": {"type": "string"}},
-                    "role": {"type": "string"},
-                    "voice_hint": {"type": "string"},
-                    "facts": {"type": "array", "items": {"type": "string"}},
+                    "name": _TEXT(60),
+                    "aliases": {"type": "array", "maxItems": 6, "items": _TEXT(60)},
+                    "role": _TEXT(80),
+                    "voice_hint": _TEXT(80),
+                    "facts": {"type": "array", "maxItems": 4, "items": _TEXT(160)},
                 },
-                "required": ["name"],
+                "required": ["name", "role", "facts"],
             },
         },
-        "mood_tags": {"type": "array", "items": {"type": "string", "enum": list(MOODS)}},
+        "mood_tags": {"type": "array", "maxItems": 3, "items": {"type": "string", "enum": list(MOODS)}},
         "story": {"type": "boolean"},
-        "sections": {"type": "array", "items": {"type": "string"}},
+        "sections": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+                "type": "object",
+                "properties": {"n": {"type": "integer"}, "summary": _TEXT(320)},
+                "required": ["n", "summary"],
+            },
+        },
     },
-    "required": ["summary", "characters", "mood_tags", "story", "sections"],
+    "required": ["summary", "characters", "mood_tags", "story"],
 }
 
 SPEAKER_SCHEMA = {
@@ -94,7 +108,7 @@ SPEAKER_SCHEMA = {
             "type": "array",
             "items": {
                 "type": "object",
-                "properties": {"p": {"type": "integer"}, "name": {"type": "string"}},
+                "properties": {"p": {"type": "integer"}, "name": _TEXT(60)},
                 "required": ["p", "name"],
             },
         }
@@ -104,7 +118,7 @@ SPEAKER_SCHEMA = {
 
 SUMMARY_SCHEMA = {
     "type": "object",
-    "properties": {"summary": {"type": "string"}},
+    "properties": {"summary": _TEXT(700)},
     "required": ["summary"],
 }
 
@@ -125,9 +139,9 @@ STORY_SYSTEM = (
     "copyright, contents, dedication, a preface or introduction by someone else, "
     "acknowledgements, about the author, adverts, a licence, or a part-title page "
     "holding only an epigraph. Otherwise true.\n"
-    "- sections: the text is divided by [Section n] markers. One entry per marker, in "
-    f"order: at most {SECTION_MAX_WORDS} words, past tense, only what happens in that "
-    "section, nothing from later sections."
+    "- sections: only if the text contains [Section n] markers: one entry per marker, "
+    f"{{n, summary}}, at most {SECTION_MAX_WORDS} words, past tense, only what happens in "
+    "that section. Do not split a section further. Without markers, give []."
 )
 
 SPEAKER_SYSTEM = (
@@ -156,8 +170,9 @@ def _trim_words(text: str, n: int = SUMMARY_MAX_WORDS) -> str:
 
 
 def validate_story(out: dict, n_sections: int = 0) -> dict:
-    """`n_sections`: how many [Section n] markers the text had; the answer
-    must have exactly that many section summaries (0 = don't check)."""
+    """`n_sections`: how many [Section n] markers the text had. Section
+    summaries are an extra: a wrong or missing list never fails the chapter,
+    it comes back as sections=None and the caller stores what it can."""
     summary = _clean_str(out.get("summary"), 2000)
     if not summary:
         raise InvalidOutput("story: missing summary")
@@ -186,18 +201,35 @@ def validate_story(out: dict, n_sections: int = 0) -> dict:
         if m in MOODS and m not in mood_tags:
             mood_tags.append(m)
     story = out.get("story", True)
-    sections: list[str] = []
-    if n_sections:
-        raw = out.get("sections")
-        if not isinstance(raw, list) or len(raw) != n_sections:
-            got = len(raw) if isinstance(raw, list) else type(raw).__name__
-            raise InvalidOutput(f"story: expected {n_sections} sections, got {got}")
-        sections = [_trim_words(_clean_str(x, 1000), SECTION_MAX_WORDS) for x in raw]
-        if story is not False and not all(sections):
-            raise InvalidOutput("story: empty section summary")
     return {"summary": _trim_words(summary), "characters": characters,
             "mood_tags": mood_tags[:3], "story": story is not False,
-            "sections": sections}
+            "sections": _sections(out.get("sections"), n_sections)}
+
+
+def _sections(raw: Any, n: int) -> list[str] | None:
+    """Summaries for markers 1..n, matched by number (extras ignored), or
+    None when any is missing. Plain strings are accepted only as exactly n."""
+    if not n or not isinstance(raw, list):
+        return None
+    by_n: dict[int, str] = {}
+    if raw and all(isinstance(x, str) for x in raw):
+        if len(raw) != n:
+            return None
+        by_n = {i: x for i, x in enumerate(raw, 1)}
+    else:
+        for x in raw:
+            if not isinstance(x, dict):
+                continue
+            try:
+                k = int(x.get("n"))
+            except (TypeError, ValueError):
+                continue
+            text = _clean_str(x.get("summary"), 1000)
+            if 1 <= k <= n and text and k not in by_n:
+                by_n[k] = text
+    if len(by_n) != n:
+        return None
+    return [_trim_words(_clean_str(by_n[k], 1000), SECTION_MAX_WORDS) for k in range(1, n + 1)]
 
 
 def validate_speakers(out: dict, allowed: set[int]) -> dict[int, str]:
@@ -412,20 +444,28 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
 
     def prompt(n: int, part: list[int]) -> str:
         label = f"Part {n} of {len(parts)} of the chapter." if len(parts) > 1 else "The chapter."
-        text = "\n\n".join(f"[Section {k}]\n\n{section_texts[j]}"
-                            for k, j in enumerate(part, 1))
+        if len(part) == 1:  # one section: its summary is the part's summary
+            text = section_texts[part[0]]
+        else:
+            text = "\n\n".join(f"[Section {k}]\n\n{section_texts[j]}"
+                                for k, j in enumerate(part, 1))
         return f"{cast_line}\n\n{label}\n\n{text}"
 
     stories = await asyncio.gather(*(
         _call_validated(rt, STORY_SYSTEM, prompt(n, part), STORY_SCHEMA,
                         STORY_MAX_TOKENS + 60 * len(part),
-                        lambda out, k=len(part): validate_story(out, k))
+                        lambda out, k=len(part): validate_story(out, k if k > 1 else 0))
         for n, part in enumerate(parts, 1)
     ))
-    section_rows = [
-        {"end": sections[j][1], "summary": summ}
-        for part, st in zip(parts, stories) for j, summ in zip(part, st["sections"])
-    ]
+    # "So far in this chapter" must be contiguous from the start: stop at the
+    # first part whose section summaries didn't come back right.
+    section_rows: list[dict] = []
+    for part, st in zip(parts, stories):
+        summaries = ([_trim_words(st["summary"], SECTION_MAX_WORDS)] if len(part) == 1
+                     else st["sections"])
+        if not summaries:
+            break
+        section_rows += [{"end": sections[j][1], "summary": t} for j, t in zip(part, summaries)]
     if len(stories) == 1:
         summary = stories[0]["summary"]
     else:
