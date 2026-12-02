@@ -29,6 +29,7 @@ def parse_epub_content(epub_content: bytes) -> Tuple[Novel, List[Dict], List[Dic
     
     # Extract chapters using the table of contents
     firestore_chapters = extract_chapters_from_toc(book)
+    firestore_chapters = _guard_coverage(book, firestore_chapters)
     
     chapters = [
         Chapter(number=c["chapterNumber"], title=c["chapterTitle"], content=c["content"])
@@ -63,6 +64,7 @@ def extract_chapters_from_toc(book) -> List[Dict]:
     # spine files, up to the file where the next entry starts.
     spine_items = _spine_documents(book)
     spine_pos = {it.file_name: i for i, it in enumerate(spine_items)}
+    toc_entries = _move_end_of_file_anchors(toc_entries, spine_items, spine_pos)
     starts = [_spine_index(spine_pos, getattr(e, 'href', None)) for e in toc_entries]
     
     # Process each TOC entry
@@ -152,6 +154,62 @@ def _spine_index(spine_pos: Dict[str, int], href: Optional[str]) -> Optional[int
     return None
 
 
+def _words(chapters: List[Dict]) -> int:
+    return sum(len(p.split()) for c in chapters for p in c["content"])
+
+
+def _guard_coverage(book, chapters: List[Dict]) -> List[Dict]:
+    """If the TOC-based chapters hold well under the book's text (a TOC this
+    parser misreads), use reading-order (spine) extraction instead, so a book
+    is never silently cut short."""
+    total = 0
+    for item in _spine_documents(book):
+        soup = BeautifulSoup(item.content, 'html.parser')
+        for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
+            tag.decompose()
+        total += len((soup.find('body') or soup).get_text(" ").split())
+    if total < 2000 or _words(chapters) >= 0.8 * total:
+        return chapters
+    from app.services.epub_parser_spine import extract_chapters_from_spine
+    spine_chapters = extract_chapters_from_spine(book)
+    if _words(spine_chapters) > _words(chapters):
+        for c in spine_chapters:
+            c.pop("sourceFile", None)
+        return spine_chapters
+    return chapters
+
+
+def _move_end_of_file_anchors(toc_entries: List, spine_items: List, spine_pos: Dict[str, int]) -> List:
+    """Calibre splits sometimes leave a chapter's anchor on an empty marker at
+    the END of the previous file. Such an entry really starts at the next spine
+    file; return entries with that href corrected (others unchanged)."""
+    from types import SimpleNamespace
+    out = []
+    soups: Dict[str, BeautifulSoup] = {}
+    for e in toc_entries:
+        href = getattr(e, 'href', None)
+        new_href = href
+        if href and '#' in href:
+            name, _, anchor = href.partition('#')
+            i = _spine_index(spine_pos, href)
+            if i is not None and i + 1 < len(spine_items):
+                item = spine_items[i]
+                soup = soups.get(item.file_name)
+                if soup is None:
+                    soup = soups[item.file_name] = BeautifulSoup(item.content, 'html.parser')
+                body = soup.find('body') or soup
+                start = _within_body(_find_anchor(soup, anchor), body)
+                if start is not None:
+                    after = ''.join(extract_content_from_elements(_blocks_from(start, body)))
+                    whole = ''.join(extract_content_from_soup(soup))
+                    # A trailing marker: the file's text is before it, none
+                    # after. (A short title page has little text either side.)
+                    if len(after.strip()) < 50 and len(whole) - len(after) >= 500:
+                        new_href = spine_items[i + 1].file_name
+        out.append(SimpleNamespace(title=getattr(e, 'title', None), href=new_href))
+    return out
+
+
 def _next_anchor_in_file(toc_entries: List, k: int, file_name: str) -> Optional[str]:
     """The anchor of the next TOC entry when it points into the same file."""
     for nxt in toc_entries[k + 1:]:
@@ -169,6 +227,15 @@ def _find_anchor(soup: BeautifulSoup, anchor: Optional[str]):
     if not anchor:
         return None
     return soup.find(id=anchor) or soup.find('a', {'name': anchor})
+
+
+def _within_body(element, body):
+    """The anchor element if it lies inside <body>; None when it is <body>
+    itself or outside it (Calibre puts the chapter id on <body>), which means
+    "the whole file"."""
+    if element is None or element is body:
+        return None
+    return element if body in element.parents else None
 
 
 def _child_containing(container, element):
@@ -298,8 +365,8 @@ def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
     in the same file). Without anchors, take the whole body.
     """
     body = soup.find('body') or soup
-    start = _find_anchor(soup, anchor)
-    stop = _find_anchor(soup, stop_anchor) if start is not None else None
+    start = _within_body(_find_anchor(soup, anchor), body)
+    stop = _within_body(_find_anchor(soup, stop_anchor), body) if start is not None else None
     if start is not None and stop is None:
         # Last entry in the file: its own block and everything after it, at
         # every nesting level (not the wrapper around earlier entries).

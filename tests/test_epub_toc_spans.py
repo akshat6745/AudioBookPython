@@ -114,3 +114,56 @@ def test_last_anchor_inside_a_wrapper_does_not_take_earlier_parts():
     got = dict(_chapters(_build([page], toc)))
     assert got["I."] == ["I.", f"Part one {LONG}"]
     assert got["II."] == ["II.", f"Part two {LONG}", f"After {LONG}"]
+
+
+def test_anchor_on_body_means_the_whole_file():
+    # Calibre style: the TOC points at <body id=...>; paragraphs stay separate.
+    item = epub.EpubHtml(title="p1", file_name="p1.xhtml", lang="en")
+    item.content = (f'<html><body id="start"><div><h1>One</h1><p>First {LONG}</p>'
+                    f'<p>Second {LONG}</p></div></body></html>')
+    toc = [epub.Link("p1.xhtml#start", "One", "1")]
+    got = dict(_chapters(_build([item], toc)))
+    assert got["One"] == ["One", f"First {LONG}", f"Second {LONG}"]
+
+
+BODY = " ".join(["word"] * 120)  # a chapter's worth of text before a marker
+
+
+def test_trailing_anchor_at_end_of_previous_file_starts_at_the_next_file():
+    # Calibre split: the TOC points at an empty marker at the END of the file
+    # before the chapter's own file.
+    pages = [
+        _raw("f0", f'<p>Front matter {BODY}</p><p><a id="c1"></a></p>'),
+        _raw("f1", f'<h2>One</h2><p>First {BODY}</p><p><a id="c2"></a></p>'),
+        _raw("f2", f'<h2>Two</h2><p>Second {LONG}</p>'),
+    ]
+    toc = [epub.Link("f0.xhtml#c1", "Chapter 1", "1"), epub.Link("f1.xhtml#c2", "Chapter 2", "2")]
+    got = dict(_chapters(_build(pages, toc)))
+    assert got["Chapter 1"] == ["One", f"First {BODY}"]
+    assert got["Chapter 2"] == ["Two", f"Second {LONG}"]
+
+
+def test_short_title_page_anchor_is_not_moved():
+    # A part-title page (little text either side of its anchor) stays put, so
+    # it doesn't swallow the next chapter's file.
+    pages = [
+        _raw("part1", '<h1 id="pt1">Part One</h1>'),
+        _raw("ch1", f'<h2>One</h2><p>First {LONG}</p>'),
+    ]
+    toc = [epub.Link("part1.xhtml#pt1", "Part One", "p"), epub.Link("ch1.xhtml", "Chapter 1", "1")]
+    got = _chapters(_build(pages, toc))
+    assert [t for t, _ in got] == ["Chapter 1"]  # Part One is under 50 chars, skipped
+    assert got[0][1] == ["One", f"First {LONG}"]
+
+
+def test_toc_covering_too_little_falls_back_to_reading_order(monkeypatch):
+    # A TOC this parser misreads returns a sliver of the book; reading order wins.
+    from app.services import epub_parser
+    big = " ".join(["word"] * 900)
+    pages = [_raw(f"c{i}", f"<h2>Chapter {i}</h2><p>Text {i} {big}</p>") for i in (1, 2, 3)]
+    toc = [epub.Link(f"c{i}.xhtml", f"Chapter {i}", str(i)) for i in (1, 2, 3)]
+    monkeypatch.setattr(epub_parser, "extract_chapters_from_toc", lambda book: [
+        {"chapterNumber": 1, "chapterTitle": "Sliver", "content": ["Text 1 only"], "images": []}])
+    got = _chapters(_build(pages, toc))
+    assert [t for t, _ in got] == ["Chapter 1", "Chapter 2", "Chapter 3"]
+    assert sum(len(p.split()) for _, c in got for p in c) >= 3 * 900
