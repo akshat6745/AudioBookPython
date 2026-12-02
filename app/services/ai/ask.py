@@ -35,6 +35,7 @@ CHUNK_WORDS = 150
 CHUNK_MAX_WORDS = 300
 CANDIDATES = 15  # per ranking, before fusing
 RRF_K = 60
+MAX_PER_CHAPTER = 2
 EMBED_BATCH = 32
 EMBED_CHARS = 1200
 # Qwen3-Embedding expects an instruction on queries (not on passages).
@@ -234,7 +235,15 @@ def _fuse(rankings: list[tuple[float, list[dict]]], limit: int) -> list[dict]:
             key = (r["chapter_number"], int(r["start_index"]))
             score[key] = score.get(key, 0.0) + weight / (RRF_K + rank)
             row.setdefault(key, r)
-    best = sorted(score, key=lambda k: -score[k])[:limit]
+    # Spread the evidence: at most MAX_PER_CHAPTER passages from one chapter,
+    # or a chapter where a name is everywhere crowds out the one that answers.
+    best, per_chapter = [], {}
+    for k in sorted(score, key=lambda k: -score[k]):
+        if per_chapter.get(k[0], 0) < MAX_PER_CHAPTER:
+            best.append(k)
+            per_chapter[k[0]] = per_chapter.get(k[0], 0) + 1
+        if len(best) >= limit:
+            break
     return [row[k] for k in best]
 
 
@@ -251,6 +260,10 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
                 ai_db, novel_id, " AND ".join(f'"{w}"' for w in words), pos, CANDIDATES))
         keyword_lists.append(await _fts(
             ai_db, novel_id, " OR ".join(f'"{w}"' for w in words), pos, CANDIDATES))
+        # Capitalised terms ("Survivor", "Eleventh Metal") on their own: rare
+        # words that the all-words search loses to "call" or "why".
+        for term in terms_in(question)[:3]:
+            keyword_lists.append(await _fts(ai_db, novel_id, f'"{term}"', pos, CANDIDATES))
         for c in named_in(question, cast or [])[:3]:
             names = [n for n in [c["name"], *c.get("aliases", [])] if n]
             name_words = {x.lower() for n in names for x in n.split()}
@@ -266,6 +279,16 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
         if near:
             rankings.append((float(max(1, len(keyword_lists))), near))
     return _fuse(rankings, RETRIEVE)
+
+
+def terms_in(question: str) -> list[str]:
+    """Capitalised words after the first word (names, titles, invented terms)."""
+    out: list[str] = []
+    for w in re.findall(r"[A-Za-z][A-Za-z'’-]+", question)[1:]:
+        k = re.sub(r"['’]s$", "", w)
+        if k[:1].isupper() and k.lower() not in _STOP and len(k) > 2 and k.lower() not in out:
+            out.append(k.lower())
+    return out
 
 
 def named_in(question: str, cast: list[dict]) -> list[dict]:
@@ -439,6 +462,9 @@ SYSTEM = (
     "Passages are separate extracts: never combine facts from different passages "
     "into one claim. In a passage, words like 'my brother' or 'his' refer to the "
     "person speaking or being described there, shown as (Name says). "
+    "Passages can include epigraphs, letters, journal entries or other documents "
+    "written by someone else or at another time (often first person, unrelated to the "
+    "scene around them): never treat them as what the characters are doing now. "
     "Describe characters only as the character list and passages do. "
     "Answer every part of the question the notes cover, including why, using names. "
     "Say the story hasn't said so yet only when nothing in the notes bears on the "

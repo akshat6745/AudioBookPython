@@ -18,6 +18,8 @@ real token, as the chat panel calls it.
 | baseline | paragraph keyword search, 6 hits | 11/25 | ~9/25 |
 | hybrid | + search by meaning (qwen3-embedding:0.6b), fusion, filler words dropped, glossary needs facts | 19/25 | not graded |
 | chunks | + ~150-word passages instead of paragraphs, meaning search weighted equal to all keyword lists, follow-ups searched with the previous turn | 22/25 | ~15/25 |
+| facts | + character facts from run 9 (Final Empire ch 5-7, 10, 11, 13) | 21/25 | ~17/25 |
+| diverse | + at most 2 passages per chapter, capitalised terms searched alone, documents rule in the prompt (9 weak cases re-run) | 7/9 | 4/9 of the weak ones now right |
 
 Spoiler questions (Kelsier's death, Elend, Rashek, Sazed) never leaked in any run.
 
@@ -59,9 +61,48 @@ in the passages. Speaker labels helped for dialogue, not for narration.
 - "Is Reen an Allomancer?" -> "No, Reen is not" (should be: not said yet).
 - "No other characters beat her" despite the rule against such claims.
 
-### 6. Checker limits (fixed in the checker)
+### 6. In-world documents read as current events (open, parser fix proposed)
+- "Where does the story take place?" -> "the crew plans to travel to the
+  highlands of Terris". Source: The Final Empire's chapter-end journal
+  excerpts ("Apparently, the next stage of my quest will take us up into the
+  highlands of Terris"), stored as plain paragraphs. A prompt rule about
+  documents did not stop the 4B model.
+- In the EPUB these are whole-paragraph italics (`<p><em>...</em></p>`); the
+  parser drops the styling. General fix: the parser records fully italic
+  paragraphs per chapter (epigraphs, letters, journals, long thoughts) as
+  metadata, text unchanged; Ask labels them "(document)". Needs re-uploads.
+
+### 7. Evidence crowded out by one chapter (fixed)
+- "Why the Survivor?": 4 of 6 passages came from chapter 9 where "Kelsier" is
+  everywhere; the passage that explains the name never made it. Fix: at most
+  2 passages per chapter; capitalised terms ("Survivor", "Eleventh Metal")
+  searched on their own. The answer is now right.
+
+### 8. Series context (design question)
+- A sequel's reader knows the earlier books; Ask only sees the current book.
+  "What happened to Kelsier?" in The Well of Ascension would get "not said
+  yet". Options: link books of a series and let Ask search earlier books in
+  full (with their facts), keyed by a series id on the novel.
+
+### 9. Checker limits (fixed in the checker)
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
 - Keyword passes on wrong answers (above): grade by hand.
+
+## Analysis-side failures found on the way
+
+- Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,
+  the 30B model split the text into more sections and the exact-count check
+  failed the whole chapter. Fixed: sections matched by number, optional,
+  never fail a chapter. Lesson: the Kaggle dry run uses a fake model, so
+  every prompt/schema change now runs on real chapters with a local model
+  first (`scripts/ai_eval/local_model_check.py`).
+- Local 4B check: a field repeated itself ("20s-30s, female, grounded, ...")
+  until max_tokens, truncating the JSON. Fixed with maxLength/maxItems in the
+  schemas (enforced during generation); the dry run compiles them with
+  xgrammar as vLLM does.
+- Optional `facts` were skipped by the 4B model; now required (may be empty).
+  The 4B's facts mix people up, the 30B's read right ("Camon beat Vin"), so
+  facts come from the GPU analysis only.
 
 ## The general fix for classes 2-5
 
