@@ -6,13 +6,17 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import aiohttp
 import asyncio
+import os
 import structlog
 import logging
 import sys
 import warnings
 
 # Load .env FIRST before any app module that reads env vars at import time
-load_dotenv()
+# Local development (scripts/local/run_local.sh) must never pick up the real
+# .env: load_dotenv() searches upward from this file, not the working dir.
+if not os.environ.get("LOCAL_DATA_DIR"):
+    load_dotenv()
 
 from app.api import novels, tts, user, epub, download, download_v2, student_audio, ai
 from app.core.settings import settings
@@ -54,7 +58,7 @@ def _start_ai_loop():
     from app.services.ai.provider import get_provider
     from app.core.d1_client import get_d1_client
 
-    if not ai_config.any_enabled():
+    if not ai_config.any_enabled() or not settings.AI_RUN_JOBS:
         return None
     if ai_jobs.get_handler() is None:
         from app.services.ai import insights
@@ -112,6 +116,9 @@ app.add_middleware(
         "http://localhost:5000",
         "http://localhost:5001",
     ],
+    # Local development only: the Flutter web app on any localhost port.
+    allow_origin_regex=(r"http://(localhost|127\.0\.0\.1)(:\d+)?"
+                        if settings.LOCAL_DATA_DIR else None),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

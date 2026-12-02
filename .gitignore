@@ -49,3 +49,6 @@ downloads/
 # Stray artifact from the old React Native app (audiobook-mobile) — this is
 # a Python service, not an npm package.
 package.json
+
+# Local development data (scripts/local/run_local.sh)
+/local/

@@ -66,5 +66,11 @@ _d1: Optional[D1Client] = None
 def get_d1_client() -> D1Client:
     global _d1
     if _d1 is None:
-        _d1 = D1Client()
+        if settings.LOCAL_DATA_DIR:
+            # Local development: SQLite file, never Cloudflare.
+            from pathlib import Path
+            from app.core.local_d1 import LocalD1Client
+            _d1 = LocalD1Client(Path(settings.LOCAL_DATA_DIR) / "dev.sqlite")
+        else:
+            _d1 = D1Client()
     return _d1

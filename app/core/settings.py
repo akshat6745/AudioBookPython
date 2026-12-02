@@ -67,6 +67,13 @@ class Settings(BaseSettings):
     # Paid providers only; 0 = paid disabled.
     AI_MONTHLY_BUDGET_USD: float = 0
     ANTHROPIC_API_KEY: Optional[str] = None
+    # false: progress saves still queue AI jobs, but this server doesn't run
+    # them (local demo without a model, or a worker-less deployment).
+    AI_RUN_JOBS: bool = True
+
+    # Local development only: a folder for a SQLite database and chapter files
+    # standing in for Cloudflare D1 and R2. Unset in production.
+    LOCAL_DATA_DIR: Optional[str] = None
     
     @property
     def is_local(self) -> bool:

@@ -1,0 +1,121 @@
+"""Import Kaggle eval results into chapter_insights (local development DB).
+
+    LOCAL_DATA_DIR=local python scripts/ai_eval/import_insights.py RUN_DIR [RUN_DIR ...]
+
+RUN_DIR holds `<model>.jsonl` (eval output) and `chapters.jsonl` (the text the
+model saw). A chapter is imported only if the stored chapter's paragraphs are
+identical to the analysed ones: speaker entries are paragraph indexes, so a
+different parse would attach names to the wrong lines. Books are matched by
+title (every local copy of that title gets the insights). Reruns replace rows.
+Refuses to run without LOCAL_DATA_DIR: production imports need a separate OK.
+"""
+from __future__ import annotations
+
+import asyncio
+import glob
+import hashlib
+import json
+import os
+import sys
+from collections import Counter, defaultdict
+
+PROMPT_VERSION = 2
+
+
+def _digest(paragraphs) -> str:
+    clean = [p.strip() for p in paragraphs if p and p.strip()]
+    return hashlib.sha256("\n\x00".join(clean).encode("utf-8")).hexdigest()
+
+
+def load_run(run_dir: str):
+    """-> (model name, {(book, chapter): (eval record, analysed paragraphs, title)})"""
+    outs = [p for p in glob.glob(os.path.join(run_dir, "*.jsonl"))
+            if not p.endswith("chapters.jsonl")]
+    if len(outs) != 1:
+        raise SystemExit(f"{run_dir}: expected one model output .jsonl, found {outs}")
+    texts = {}
+    for line in open(os.path.join(run_dir, "chapters.jsonl"), encoding="utf-8"):
+        r = json.loads(line)
+        texts[(r["book"], r["chapter"])] = (r["paragraphs"], r["title"])
+    model = os.path.basename(outs[0])[:-6]
+    records = {}
+    for line in open(outs[0], encoding="utf-8"):
+        r = json.loads(line)
+        key = (r["book"], r["chapter"])
+        if key in texts:
+            records[key] = (r, *texts[key])
+    return model, records
+
+
+async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None) -> Counter:
+    """Import one run. `read_paragraphs(r2_key)` returns a chapter's stored
+    paragraphs. Returns counts: imported / failed_in_eval / text_differs /
+    no_local_book / no_local_chapter."""
+    model, records = load_run(run_dir)
+    label = label or f"{model} ({os.path.basename(os.path.normpath(run_dir))})"
+    counts: Counter = Counter()
+    novels_by_title: dict[str, list[str]] = defaultdict(list)
+    for row in await d1.query("SELECT id, title FROM novels"):
+        novels_by_title[row["title"].strip().lower()].append(row["id"])
+
+    for (book, chapter), (rec, paragraphs, title) in sorted(records.items()):
+        if not rec.get("ok"):
+            counts["failed_in_eval"] += 1
+            continue
+        novel_ids = novels_by_title.get(title.strip().lower(), [])
+        if not novel_ids:
+            counts["no_local_book"] += 1
+            continue
+        want = _digest(paragraphs)
+        for novel_id in novel_ids:
+            rows = await d1.query(
+                "SELECT r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+                [novel_id, chapter],
+            )
+            if not rows or not rows[0].get("r2_content_path"):
+                counts["no_local_chapter"] += 1
+                continue
+            if _digest(read_paragraphs(rows[0]["r2_content_path"])) != want:
+                counts["text_differs"] += 1
+                continue
+            await d1.execute(
+                "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
+                "characters, speakers, mood_tags, is_story, model, prompt_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [novel_id, chapter, rec.get("summary") or "",
+                 json.dumps(rec.get("characters") or [], ensure_ascii=False),
+                 json.dumps(rec.get("speakers") or {}, ensure_ascii=False),
+                 json.dumps(rec.get("mood_tags") or []),
+                 int(rec.get("story", True) is not False), label, PROMPT_VERSION],
+            )
+            await d1.execute(
+                "INSERT OR REPLACE INTO ai_jobs (novel_id, chapter_number, priority, status, "
+                "attempts) VALUES (?, ?, 0, 'done', 1)", [novel_id, chapter],
+            )
+            counts["imported"] += 1
+    return counts
+
+
+def main() -> None:
+    if not os.environ.get("LOCAL_DATA_DIR"):
+        sys.exit("LOCAL_DATA_DIR is not set: this script only imports into the local database.")
+    os.environ.setdefault("SUPABASE_URL", "http://unused.local")
+    os.environ.setdefault("SUPABASE_KEY", "unused")
+    os.environ["LOCAL_DATA_DIR"] = os.path.abspath(os.environ["LOCAL_DATA_DIR"])
+    runs = [os.path.abspath(r) for r in sys.argv[1:]]
+    # Settings read `.env` from the working directory: start from the local
+    # data folder so the real .env (production secrets) is never loaded.
+    os.chdir(os.environ["LOCAL_DATA_DIR"])
+    from app.core.d1_client import get_d1_client
+    from app.services.cloudflare_service import get_chapter_paragraphs
+
+    async def go():
+        d1 = get_d1_client()
+        for run_dir in runs:
+            counts = await import_run(d1, run_dir, get_chapter_paragraphs)
+            print(f"{run_dir}: {dict(counts)}")
+    asyncio.run(go())
+
+
+if __name__ == "__main__":
+    main()
