@@ -2,11 +2,13 @@
 
     python push_kernel.py BUILD_DIR cache-vllm
     python push_kernel.py BUILD_DIR cache-model qwen3-30b-a3b
-    python push_kernel.py BUILD_DIR dry   [KEY=VALUE ...]   # CPU, no internet
-    python push_kernel.py BUILD_DIR gpu   [KEY=VALUE ...]   # GPU, no internet
+    python push_kernel.py BUILD_DIR dry   [KEY=VALUE ...]   # CPU
+    python push_kernel.py BUILD_DIR gpu   [KEY=VALUE ...]   # GPU
 
-Only cache notebooks have internet, and they run on CPU (no GPU quota). The
-GPU notebook has no internet, so it cannot spend GPU time downloading.
+vLLM's wheels come from the CPU cache notebook (no GPU quota). The eval
+notebooks have internet only to download model weights from Hugging Face,
+overlapped with the offline vLLM install (a notebook-output weights cache was
+far slower: remote FUSE mount).
 KEY=VALUE pairs become env defaults in the pushed script (EVAL_BOOKS=..., ...).
 Env KAGGLE: path to the kaggle CLI (default "kaggle").
 """
@@ -62,8 +64,8 @@ def main():
         if kind == "dry":
             env["EVAL_DRY"] = "1"
         slug = f"{USER}/audiobook-ai-eval" + ("-dry" if kind == "dry" else "")
-        push(build, slug, "run_eval.py", env, gpu=(kind == "gpu"), internet=False,
-             datasets=[DATASET], kernels=[CACHE_VLLM, *map(cache_model_id, models)])
+        push(build, slug, "run_eval.py", env, gpu=(kind == "gpu"), internet=True,
+             datasets=[DATASET], kernels=[CACHE_VLLM])
     else:
         sys.exit(f"unknown kind {kind}")
 

@@ -15,12 +15,12 @@ from when the model is serving), EVAL_TOTAL_MIN (hard cap from script start;
 no new chapter after it minus a drain margin), EVAL_DRY=1 (CPU dry run: prove
 the offline install, the model files and the data path with a fake model).
 
-Zero GPU waste: vLLM installs offline with uv from the wheels cache notebook
-and the model loads from the weights cache notebook (both built on CPU).
-Caches are looked up at fixed depths, never by a recursive search: walking a
-mounted cache tree took minutes. Inputs are a remote FUSE mount: vLLM's random
-reads of the 16 GB checkpoint there never finished, so the weights are first
-copied to local disk with parallel sequential reads, overlapping the install. Nothing is
+Least GPU time: vLLM installs offline with uv from the wheels cache notebook
+(built on CPU) while the weights download from Hugging Face to local disk at
+the same time; vLLM then loads from local disk. Measured dead ends: reading
+the weights from a Kaggle notebook-output cache (a remote FUSE mount) never
+finished on GPU and took over an hour to copy on CPU. Caches are looked up at
+fixed depths, never by a recursive search (walking a mount took minutes). Nothing is
 downloaded here; a missing cache stops the run at once.
 
 Speed: the story call is the only chain (its characters feed the next
@@ -330,9 +330,6 @@ def check_caches(keys):
         here = f"{sys.version_info.major}.{sys.version_info.minor}"
         if info["python"] != here:
             problems.append(f"vLLM cache built for Python {info['python']}, this is {here}")
-    for k in keys:
-        if model_dir(k) is None:
-            problems.append(f"model cache for {k} not attached")
     if problems:
         print("STOP: " + "; ".join(problems), flush=True)
         sys.exit(1)
@@ -372,26 +369,24 @@ def _copy_file_parallel(src, dst, threads=16, chunk=64 << 20):
 
 
 def stage_model(key):
-    """Copy a cached model to local disk; records timing in STAGED[key]."""
-    import shutil
+    """Download a model from Hugging Face to local disk; timing in STAGED[key]."""
     t = time.time()
-    src, dst = model_dir(key), os.path.join(LOCAL_MODELS, key)
+    repo, dst = MODELS[key][0], os.path.join(LOCAL_MODELS, key)
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # xet CDN gave 429/500s (PersonaVoice)
+    os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     try:
-        os.makedirs(dst, exist_ok=True)
-        total = 0
-        for name in sorted(os.listdir(src)):
-            a, b = os.path.join(src, name), os.path.join(dst, name)
-            if os.path.isdir(a):
-                shutil.copytree(a, b, dirs_exist_ok=True)
-            elif os.path.getsize(a) > (256 << 20):
-                total += _copy_file_parallel(a, b)
-            else:
-                shutil.copy2(a, b)
-                total += os.path.getsize(a)
-        for name in os.listdir(src):  # a short copy must never reach vLLM
-            a = os.path.join(src, name)
-            if os.path.isfile(a) and os.path.getsize(a) != os.path.getsize(os.path.join(dst, name)):
-                raise IOError(f"size mismatch for {name}")
+        from huggingface_hub import snapshot_download
+        for attempt in range(1, 5):
+            try:
+                snapshot_download(repo, local_dir=dst, max_workers=8)
+                break
+            except Exception as e:  # rate limit / server error: wait and resume
+                print(f"download {key} attempt {attempt}: {type(e).__name__}: {e}", flush=True)
+                if attempt == 4:
+                    raise
+                time.sleep(15 * attempt)
+        total = sum(os.path.getsize(os.path.join(r, f))
+                    for r, _, fs in os.walk(dst) for f in fs if ".cache" not in r)
         secs = time.time() - t
         STAGED[key] = {"path": dst, "seconds": round(secs), "gb": round(total / 1e9, 2),
                        "gb_per_s": round(total / 1e9 / max(secs, 0.001), 2)}
@@ -431,7 +426,7 @@ def main():
     wd = check_caches(keys)
     import threading
     print("machine " + json.dumps(machine_report()), flush=True)
-    # Copy weights to local disk while vLLM installs (network vs CPU/disk bound).
+    # Download weights while vLLM installs (network vs CPU/disk bound).
     stagers = [threading.Thread(target=stage_model, args=(k,)) for k in keys]
     for th in stagers:
         th.start()
