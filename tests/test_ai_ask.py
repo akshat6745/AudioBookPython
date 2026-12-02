@@ -98,7 +98,6 @@ def test_model_sees_only_the_story_before_the_position(env):
     assert "It named her sister as the thief." in sent    # just heard
     assert "Summary 2." in sent and "Ch3 start." not in sent  # section ends at 1, not < 1
     assert "SECRET" not in sent                            # later paragraphs/chapters/sections
-    assert "/no_think" not in sent  # added by the real provider, not here
     assert d1.rows("SELECT asks FROM ai_quota")[0]["asks"] == 1
     assert d1.rows("SELECT units FROM ai_usage WHERE provider = 'self_hosted'")[0]["units"] == 120
 
@@ -178,3 +177,23 @@ def test_keywords_and_glossary_pattern():
     assert ask_service.fts_query("what?") is None
     assert ask_service._GLOSSARY.match("What's a Mistborn?").group(1) == "Mistborn"
     assert ask_service._GLOSSARY.match("who was the Survivor").group(1) == "Survivor"
+
+
+def _chat_with(reply: dict):
+    import httpx
+    from app.services.ai.provider import OpenAICompatChat
+    transport = httpx.MockTransport(lambda req: httpx.Response(200, json=reply))
+    return OpenAICompatChat("http://model/v1", "qwen3:4b-instruct",
+                            http=httpx.AsyncClient(transport=transport))
+
+
+def test_chat_provider_trims_a_cut_off_answer_and_rejects_empty_ones():
+    from app.services.ai.provider import InvalidOutput
+    cut = {"choices": [{"finish_reason": "length", "message": {
+        "content": "<think></think>Vin trusted him. He saved her from Camon and"}}],
+           "usage": {"prompt_tokens": 10, "completion_tokens": 5}}
+    text, usage = run(_chat_with(cut).chat("s", [{"role": "user", "content": "q"}], 50))
+    assert text == "Vin trusted him." and usage.units == 15
+    empty = {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
+    with pytest.raises(InvalidOutput, match="reasoning model"):
+        run(_chat_with(empty).chat("s", [{"role": "user", "content": "q"}], 50))

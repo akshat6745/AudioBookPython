@@ -1,10 +1,10 @@
 #!/bin/zsh
-# Start the self-hosted model for "Ask the book" on this Mac (Ollama + Qwen3-4B,
+# Start the self-hosted model for "Ask the book" on this Mac (Ollama + Qwen3-4B Instruct: answers directly, no hidden reasoning;
 # ~2.5 GB download once, ~3.5 GB RAM while running).
 #   scripts/local/start_chat_model.sh [model]
 # Stop it with Ctrl-C. The backend finds it at http://127.0.0.1:11434/v1.
 set -e
-model=${1:-qwen3:4b}
+model=${1:-qwen3:4b-instruct}
 free=$(memory_pressure | awk -F': ' '/free percentage/ {gsub("%","",$2); print $2}')
 echo "Memory free: ${free}%"
 if [ "${free:-0}" -lt 20 ]; then

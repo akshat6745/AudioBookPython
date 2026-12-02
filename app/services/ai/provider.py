@@ -168,10 +168,9 @@ class OpenAICompatChat:
         self._http = http
 
     async def chat(self, system: str, messages: list[dict], max_tokens: int):
+        # Use a non-reasoning (instruct) model: a reasoning model spends the
+        # token budget thinking and returns an empty or cut-off answer.
         msgs = [{"role": "system", "content": system}, *messages]
-        if "qwen3" in self.model.lower() and msgs[-1]["role"] == "user":
-            # Qwen3's switch for answering without a long hidden reasoning pass.
-            msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + " /no_think"}
         payload = {"model": self.model, "messages": msgs, "max_tokens": max_tokens,
                    "temperature": 0.3, "stream": False}
         http = self._http or httpx.AsyncClient(timeout=120)
@@ -185,10 +184,15 @@ class OpenAICompatChat:
         if resp.status_code != 200:
             raise ProviderError(f"chat model HTTP {resp.status_code}: {resp.text[:200]}")
         data = resp.json()
-        text = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
-        text = _THINK.sub("", text).strip()
+        choice = (data.get("choices") or [{}])[0]
+        text = _THINK.sub("", choice.get("message", {}).get("content") or "").strip()
         if not text:
-            raise InvalidOutput("chat model returned an empty answer")
+            raise InvalidOutput("chat model returned an empty answer"
+                                + (" (is it a reasoning model?)" if choice.get("finish_reason") == "length" else ""))
+        if choice.get("finish_reason") == "length":
+            # Cut off mid-sentence: end at the last full sentence.
+            cut = max(text.rfind(". "), text.rfind("! "), text.rfind("? "))
+            text = text[:cut + 1] if cut > 0 else text + "…"
         tokens = data.get("usage") or {}
         units = float(tokens.get("prompt_tokens", 0)) + float(tokens.get("completion_tokens", 0))
         return text, Usage(SELF_HOSTED, units)

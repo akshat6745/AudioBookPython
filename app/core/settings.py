@@ -74,7 +74,7 @@ class Settings(BaseSettings):
     # (Ollama: http://127.0.0.1:11434/v1). Unset = Ask answers only from
     # stored data (glossary) and reports the model as unavailable.
     AI_CHAT_URL: Optional[str] = None
-    AI_CHAT_MODEL: str = "qwen3:4b"
+    AI_CHAT_MODEL: str = "qwen3:4b-instruct"
     # Questions per user per UTC day that reach the model.
     AI_ASK_DAILY_LIMIT: int = 10
 
