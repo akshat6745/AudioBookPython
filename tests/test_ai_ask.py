@@ -266,3 +266,10 @@ def test_follow_up_is_searched_with_the_previous_turn(env, monkeypatch):
     _at(d1, 2, 1)
     _ask("What did he hide?", history=[{"question": "Who keeps the gate?", "answer": "Old Tomas."}])
     assert "Who keeps the gate?" in seen["q"] and "Old Tomas." in seen["q"]
+
+
+def test_named_characters_get_relevant_facts_first():
+    c = {"name": "Kelsier", "facts": ["Kelsier's brother is Marsh"] + [f"did thing {i}" for i in range(20)]}
+    shown = ask_service._facts_for(c, "Who is Kelsier's brother?", asked_about=True)
+    assert shown[0] == "Kelsier's brother is Marsh" and len(shown) == ask_service.NAMED_FACTS
+    assert ask_service._facts_for(c, "x", asked_about=False) == c["facts"][-ask_service.FACTS_PER_CHARACTER:]

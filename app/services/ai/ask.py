@@ -44,7 +44,8 @@ QUERY_PREFIX = ("Instruct: Given a question about a novel, retrieve passages tha
 EXCERPT_CHARS = 600
 RECENT_PARAGRAPHS = 6
 CAST_IN_PROMPT = 20
-FACTS_PER_CHARACTER = 6
+FACTS_PER_CHARACTER = 4
+NAMED_FACTS = 12
 SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
 ANSWER_MAX_TOKENS = 350
@@ -474,6 +475,20 @@ SYSTEM = (
 )
 
 
+def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
+    """Facts to show for one character. For someone the question names: all
+    of them up to NAMED_FACTS, those sharing words with the question first
+    (relationships often come from early chapters and would be cut by
+    recency). Everyone else: the most recent few."""
+    facts = c.get("facts") or []
+    if not asked_about:
+        return facts[-FACTS_PER_CHARACTER:]
+    words = set(keywords(question))
+    ranked = sorted(enumerate(facts), key=lambda x: (
+        -len(words & {w.lower().strip(".,;'’") for w in x[1].split()}), x[0]))
+    return [f for _, f in ranked[:NAMED_FACTS]]
+
+
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
                  cast: list[dict], excerpts: list[dict], recent: list[str],
                  labels: dict[int, str] | None = None) -> str:
@@ -495,7 +510,7 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
             f"- {c['name']}"
             + (f" (also {', '.join(c['aliases'][:2])})" if c.get("aliases") else "")
             + f": {c.get('role') or 'no description yet'}"
-            + (f". {'; '.join(c['facts'][-FACTS_PER_CHARACTER:])}" if c.get("facts") else "")
+            + (f". {'; '.join(_facts_for(c, question, c in named))}" if c.get("facts") else "")
             for c in listed[:CAST_IN_PROMPT]))
     if excerpts:
         parts.append("Passages:\n" + "\n\n".join(
