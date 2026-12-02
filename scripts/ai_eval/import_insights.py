@@ -5,7 +5,9 @@
 RUN_DIR holds `<model>.jsonl` (eval output) and `chapters.jsonl` (the text the
 model saw). A chapter is imported only if the stored chapter's paragraphs are
 identical to the analysed ones: speaker entries are paragraph indexes, so a
-different parse would attach names to the wrong lines. Books are matched by
+different parse would attach names to the wrong lines. One exception: a stored
+copy that starts with the chapter title as an extra paragraph (older uploads)
+is accepted, with the speaker indexes shifted by one. Books are matched by
 title (every copy of that title gets the insights). Reruns replace rows.
 
 Two modes, both write only to a local SQLite file:
@@ -77,22 +79,30 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
         want = _digest(paragraphs)
         for novel_id in novel_ids:
             rows = await d1.query(
-                "SELECT r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+                "SELECT title, r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
                 [novel_id, chapter],
             )
             if not rows or not rows[0].get("r2_content_path"):
                 counts["no_local_chapter"] += 1
                 continue
-            if _digest(read_paragraphs(rows[0]["r2_content_path"])) != want:
-                counts["text_differs"] += 1
-                continue
+            stored = [p.strip() for p in read_paragraphs(rows[0]["r2_content_path"]) if p and p.strip()]
+            shift = 0
+            if _digest(stored) != want:
+                if (len(stored) > 1 and stored[0] == (rows[0].get("title") or "").strip()
+                        and _digest(stored[1:]) == want):
+                    shift = 1
+                    counts["title_paragraph_offset"] += 1
+                else:
+                    counts["text_differs"] += 1
+                    continue
+            speakers = {str(int(k) + shift): v for k, v in (rec.get("speakers") or {}).items()}
             await ai_db.execute(
                 "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
                 "characters, speakers, mood_tags, is_story, model, prompt_version) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [novel_id, chapter, rec.get("summary") or "",
                  json.dumps(rec.get("characters") or [], ensure_ascii=False),
-                 json.dumps(rec.get("speakers") or {}, ensure_ascii=False),
+                 json.dumps(speakers, ensure_ascii=False),
                  json.dumps(rec.get("mood_tags") or []),
                  int(rec.get("story", True) is not False), label, PROMPT_VERSION],
             )

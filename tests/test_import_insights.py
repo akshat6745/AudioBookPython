@@ -73,3 +73,13 @@ def test_rerun_is_idempotent_and_unknown_books_are_counted(tmp_path):
     d1.db.commit()
     counts = run(import_insights.import_run(d1, run_dir, lambda key: PARAS[int(key[1:])]))
     assert counts["no_local_book"] == 2
+
+
+def test_stored_title_paragraph_shifts_speaker_indexes(tmp_path):
+    d1 = _db(PARAS)
+    stored = {1: ["C1", *PARAS[1]], 2: ["C2", *PARAS[2]], 3: ["Other", "text"]}
+    counts = run(import_insights.import_run(d1, str(_run_dir(tmp_path)),
+                                            lambda key: stored[int(key[1:])]))
+    assert counts["imported"] == 2 and counts["title_paragraph_offset"] == 2
+    row = d1.rows("SELECT speakers FROM chapter_insights WHERE chapter_number = 2")[0]
+    assert json.loads(row["speakers"]) == {"1": "Mara"}  # '"Hello," said Mara.' is now line 1
