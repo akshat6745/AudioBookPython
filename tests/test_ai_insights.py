@@ -91,6 +91,8 @@ def d1(monkeypatch):
     fake = SqliteD1()
     monkeypatch.setattr(user_api, "get_d1_client", lambda: fake)
     monkeypatch.setattr(ai_api, "get_d1_client", lambda: fake)
+    monkeypatch.setattr(user_api, "get_ai_db", lambda: fake)
+    monkeypatch.setattr(ai_api, "get_ai_db", lambda: fake)
     fake.db.execute("INSERT INTO users (id, username, password) VALUES ('u1', 'reader', 'x')")
     fake.db.execute("INSERT INTO users (id, username, password) VALUES ('u2', 'other', 'x')")
     fake.db.execute("INSERT INTO novels (id, title, is_public) VALUES ('book', 'Book', 1)")
@@ -398,3 +400,22 @@ def test_end_to_end_progress_to_recap(d1):
         UserProgressRequest(novelName="book", lastChapterRead=3), caller=_reader()))
     out = run(ai_api.ai_recap("book", caller=_reader()))
     assert [c["chapterNumber"] for c in out["chapters"]] == [1, 2]
+
+
+def test_ai_tables_in_a_separate_database(d1, monkeypatch):
+    """AI_DB_PATH (local development): books and progress come from the main
+    database, insights and jobs from a separate one."""
+    ai_db = SqliteD1()
+    monkeypatch.setattr(ai_api, "get_ai_db", lambda: ai_db)
+    monkeypatch.setattr(user_api, "get_ai_db", lambda: ai_db)
+    _seed_insights(ai_db)
+    _set_progress(d1, 5)
+    out = run(ai_api.ai_recap("book", caller=_reader()))
+    assert [c["chapterNumber"] for c in out["chapters"]] == [2, 3, 4]
+    assert out["chapters"][0]["title"] == "Chapter title 2"
+    rt = jobs.AIRuntime(d1, ScriptedProvider(), ai_db)
+    ai_db.db.execute("INSERT INTO ai_jobs (novel_id, chapter_number) VALUES ('book', 9)")
+    ai_db.db.commit()
+    assert run(jobs.run_once(rt)) == "done"
+    assert ai_db.rows("SELECT count(*) AS n FROM chapter_insights WHERE chapter_number = 9")[0]["n"] == 1
+    assert d1.rows("SELECT count(*) AS n FROM chapter_insights")[0]["n"] == 0

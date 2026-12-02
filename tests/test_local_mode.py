@@ -66,3 +66,16 @@ def test_ai_loop_does_not_start_when_jobs_are_off(monkeypatch):
     monkeypatch.setattr(settings, "AI_FEATURES", "recap", raising=False)
     monkeypatch.setattr(settings, "AI_RUN_JOBS", False, raising=False)
     assert main._start_ai_loop() is None
+
+
+def test_get_ai_db_is_separate_only_when_configured(tmp_path, monkeypatch):
+    monkeypatch.setattr(d1_client, "_d1", None)
+    monkeypatch.setattr(d1_client, "_ai_db", None)
+    monkeypatch.setattr(settings, "LOCAL_DATA_DIR", None, raising=False)
+    monkeypatch.setattr(settings, "AI_DB_PATH", None, raising=False)
+    assert d1_client.get_ai_db() is d1_client.get_d1_client()
+    monkeypatch.setattr(settings, "AI_DB_PATH", str(tmp_path / "ai.sqlite"), raising=False)
+    ai = d1_client.get_ai_db()
+    assert isinstance(ai, LocalD1Client) and isinstance(d1_client.get_d1_client(), d1_client.D1Client)
+    monkeypatch.setattr(d1_client, "_d1", None)
+    monkeypatch.setattr(d1_client, "_ai_db", None)

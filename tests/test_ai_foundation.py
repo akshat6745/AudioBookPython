@@ -88,6 +88,7 @@ def _job_chapters(d1, status=None):
 def d1(monkeypatch):
     fake = SqliteD1()
     monkeypatch.setattr(user_api, "get_d1_client", lambda: fake)
+    monkeypatch.setattr(user_api, "get_ai_db", lambda: fake)
 
     async def resolve(_d1, name, **kwargs):
         return name

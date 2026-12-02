@@ -56,14 +56,14 @@ def _start_ai_loop():
     Returns the task, or None."""
     from app.services.ai import config as ai_config, jobs as ai_jobs
     from app.services.ai.provider import get_provider
-    from app.core.d1_client import get_d1_client
+    from app.core.d1_client import get_ai_db, get_d1_client
 
     if not ai_config.any_enabled() or not settings.AI_RUN_JOBS:
         return None
     if ai_jobs.get_handler() is None:
         from app.services.ai import insights
         ai_jobs.set_handler(insights.process_chapter)
-    rt = ai_jobs.AIRuntime(get_d1_client(), get_provider())
+    rt = ai_jobs.AIRuntime(get_d1_client(), get_provider(), get_ai_db())
     logger.info("AI job loop started", features=sorted(ai_config.enabled_features()))
     return asyncio.create_task(ai_jobs.ai_loop(rt))
 
@@ -118,7 +118,7 @@ app.add_middleware(
     ],
     # Local development only: the Flutter web app on any localhost port.
     allow_origin_regex=(r"http://(localhost|127\.0\.0\.1)(:\d+)?"
-                        if settings.LOCAL_DATA_DIR else None),
+                        if settings.LOCAL_DATA_DIR or settings.AI_DB_PATH else None),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

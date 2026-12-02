@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     # Local development only: a folder for a SQLite database and chapter files
     # standing in for Cloudflare D1 and R2. Unset in production.
     LOCAL_DATA_DIR: Optional[str] = None
+    # Local development only: a SQLite file holding just the AI tables
+    # (chapter_insights, ai_jobs, ai_usage, ...). Everything else still uses
+    # Cloudflare. Unset in production, where the AI tables live in D1.
+    AI_DB_PATH: Optional[str] = None
     
     @property
     def is_local(self) -> bool:
@@ -82,6 +86,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         case_sensitive = True
+        extra = "ignore"  # unrelated keys in .env (e.g. PYTHON_VERSION)
 
 def get_settings() -> Settings:
     """Get settings instance."""

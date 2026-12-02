@@ -20,7 +20,7 @@ def _cf_account_id()  -> str: return settings.CF_ACCOUNT_ID
 def _cf_api_token()   -> str: return settings.CF_API_TOKEN
 def _d1_database_id() -> str: return settings.D1_DATABASE_ID
 def _r2_endpoint()    -> str: return settings.R2_ENDPOINT_URL
-def _r2_bucket()      -> str: return settings.R2_BUCKET_NAME or "local"
+def _r2_bucket()      -> str: return "local" if settings.LOCAL_DATA_DIR else settings.R2_BUCKET_NAME
 
 def _d1_query_url() -> str:
     return (

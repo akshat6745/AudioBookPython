@@ -415,9 +415,9 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     paragraphs = await load_paragraphs(rt.d1, job)
     if not paragraphs:
         raise PermanentJobError("chapter is empty")
-    cast = await known_cast(rt.d1, job.novel_id, job.chapter_number)
+    cast = await known_cast(rt.ai_db, job.novel_id, job.chapter_number)
     result = await analyse(rt, paragraphs, cast)
-    await rt.d1.execute(
+    await rt.ai_db.execute(
         "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
         "characters, speakers, mood_tags, is_story, model, prompt_version) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

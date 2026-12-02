@@ -74,3 +74,19 @@ def get_d1_client() -> D1Client:
         else:
             _d1 = D1Client()
     return _d1
+
+
+_ai_db = None
+
+
+def get_ai_db():
+    """Where the AI tables live: a local SQLite file when AI_DB_PATH is set
+    (local development against real Cloudflare data), otherwise the same
+    database as everything else."""
+    global _ai_db
+    if not settings.AI_DB_PATH:
+        return get_d1_client()
+    if _ai_db is None:
+        from app.core.local_d1 import LocalD1Client
+        _ai_db = LocalD1Client(settings.AI_DB_PATH)
+    return _ai_db

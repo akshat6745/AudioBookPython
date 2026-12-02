@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.api.novels import resolve_novel_id
-from app.core.d1_client import get_d1_client
+from app.core.d1_client import get_ai_db, get_d1_client
 from app.services.ai import config as ai_config
 
 router = APIRouter()
@@ -46,26 +46,35 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
         return Response(status_code=204)
     current = int(rows[0]["chapter_number"])
 
-    insights = await d1.query(
-        "SELECT ci.chapter_number, ci.summary, c.title FROM chapter_insights ci "
-        "LEFT JOIN chapters c ON c.novel_id = ci.novel_id "
-        "AND c.chapter_number = ci.chapter_number "
+    # Two queries, not a join: the AI tables may live in a separate database
+    # (AI_DB_PATH, local development).
+    insights = await get_ai_db().query(
+        "SELECT chapter_number, summary FROM chapter_insights "
         # Story chapters only (no preface/contents); look a little further back
         # so front matter doesn't use up the window. Never the current chapter.
-        "WHERE ci.novel_id = ? AND ci.is_story = 1 "
-        "AND ci.chapter_number >= ? AND ci.chapter_number < ? "
-        "ORDER BY ci.chapter_number DESC LIMIT ?",
+        "WHERE novel_id = ? AND is_story = 1 "
+        "AND chapter_number >= ? AND chapter_number < ? "
+        "ORDER BY chapter_number DESC LIMIT ?",
         [novel_id, max(1, current - 2 * RECAP_CHAPTERS), current, RECAP_CHAPTERS],
     )
     insights = list(reversed(insights))
     if not insights:
         return Response(status_code=204)
+    nums = [r["chapter_number"] for r in insights]
+    titles = {
+        r["chapter_number"]: r.get("title")
+        for r in await d1.query(
+            "SELECT chapter_number, title FROM chapters WHERE novel_id = ? "
+            f"AND chapter_number IN ({', '.join(['?'] * len(nums))})",
+            [novel_id, *nums],
+        )
+    }
     return {
         "novel": novel_id,
         "currentChapter": current,
         "lastReadDate": rows[0].get("updated_at"),
         "chapters": [
-            {"chapterNumber": r["chapter_number"], "title": r.get("title"),
+            {"chapterNumber": r["chapter_number"], "title": titles.get(r["chapter_number"]),
              "summary": r["summary"]}
             for r in insights
         ],

@@ -10,7 +10,7 @@ from app.models.schemas import (
     UserRegisterRequest,
     UserProgressRequest,
 )
-from app.core.d1_client import get_d1_client
+from app.core.d1_client import get_ai_db, get_d1_client
 from app.core.google_identity import (
     GoogleIdentity,
     GoogleIdentityError,
@@ -369,7 +369,7 @@ async def _enqueue_ai_lookahead(d1, novel_id: str, chapter_number: int) -> None:
     if not ai_config.any_enabled():
         return
     try:
-        await ai_jobs.enqueue_lookahead(d1, novel_id, int(chapter_number))
+        await ai_jobs.enqueue_lookahead(get_ai_db(), novel_id, int(chapter_number))
     except Exception as e:  # noqa: BLE001
         logger.warning("AI look-ahead enqueue failed", novel=novel_id, error=str(e))
 

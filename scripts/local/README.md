@@ -1,3 +1,24 @@
+# Running the backend locally
+
+Default (`scripts/local/run_local.sh`): **real Cloudflare D1 + R2** (your accounts,
+books and progress; credentials from the real `.env`), with only the AI tables
+(`chapter_insights`, `ai_jobs`, `ai_usage`, ...) in `local/ai.sqlite`. Progress
+saved here is saved to production, exactly as from the app. Load Kaggle insights
+for your Cloudflare books (reads Cloudflare, writes only `local/ai.sqlite`):
+
+    AI_DB_PATH=local/ai.sqlite python scripts/ai_eval/import_insights.py downloads/ai_eval/run7-four-books downloads/ai_eval/run8-six-books
+
+Chapters whose stored text differs from what the model analysed (books parsed by
+the old parser) are skipped.
+
+Website against it (audiobook-web, branch ai-features):
+
+    REACT_APP_API_BASE_URL=http://127.0.0.1:8000 npm start
+
+---
+
+Offline mode (`run_local.sh --offline`): no Cloudflare at all; the notes below.
+
 # Running the backend locally (AI features demo)
 
 Local mode replaces Cloudflare D1 with a SQLite file and R2 with files under

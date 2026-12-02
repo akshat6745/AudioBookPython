@@ -43,20 +43,22 @@ class BudgetExhausted(Exception):
 
 
 class AIRuntime:
-    """What a job handler gets: D1 plus a budget-guarded model call."""
+    """What a job handler gets: D1 (books, chapters), the AI tables' database
+    (the same one unless AI_DB_PATH splits them) and a budget-guarded model call."""
 
-    def __init__(self, d1, provider: InsightsProvider):
+    def __init__(self, d1, provider: InsightsProvider, ai_db=None):
         self.d1 = d1
+        self.ai_db = ai_db if ai_db is not None else d1
         self.provider = provider
 
     async def can_spend(self) -> bool:
-        return await budget.can_spend(self.d1, self.provider.name)
+        return await budget.can_spend(self.ai_db, self.provider.name)
 
     async def complete(self, system: str, user: str, schema: dict, max_tokens: int) -> dict:
         if not await self.can_spend():
             raise BudgetExhausted(self.provider.name)
         result, usage = await self.provider.complete(system, user, schema, max_tokens)
-        await budget.record(self.d1, usage)
+        await budget.record(self.ai_db, usage)
         return result
 
 
@@ -150,30 +152,30 @@ async def run_once(rt: AIRuntime) -> str:
         return "idle"
     if not await rt.can_spend():
         return "budget"
-    job = await claim(rt.d1)
+    job = await claim(rt.ai_db)
     if job is None:
         return "idle"
     if job.attempts > MAX_ATTEMPTS:
         # A lease that kept expiring (worker crashed mid-job).
-        await mark_error(rt.d1, job, "lease expired too many times")
+        await mark_error(rt.ai_db, job, "lease expired too many times")
         return "failed"
     try:
         await handler(rt, job)
     except BudgetExhausted:
-        await release(rt.d1, job)
+        await release(rt.ai_db, job)
         return "budget"
     except PermanentJobError as e:
-        await mark_failed(rt.d1, job, f"{type(e).__name__}: {e}")
+        await mark_failed(rt.ai_db, job, f"{type(e).__name__}: {e}")
         logger.warning("AI job failed permanently", novel=job.novel_id,
                        chapter=job.chapter_number, error=str(e))
         return "failed"
     except Exception as e:  # noqa: BLE001 — one bad chapter must not stop the loop
         msg = f"{type(e).__name__}: {e}"
-        await mark_error(rt.d1, job, msg)
+        await mark_error(rt.ai_db, job, msg)
         logger.warning("AI job failed", novel=job.novel_id, chapter=job.chapter_number,
                        attempt=job.attempts, error=msg)
         return "failed" if job.attempts >= MAX_ATTEMPTS else "retry"
-    await mark_done(rt.d1, job)
+    await mark_done(rt.ai_db, job)
     logger.info("AI job done", novel=job.novel_id, chapter=job.chapter_number)
     return "done"
 

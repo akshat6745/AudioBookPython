@@ -6,8 +6,13 @@ RUN_DIR holds `<model>.jsonl` (eval output) and `chapters.jsonl` (the text the
 model saw). A chapter is imported only if the stored chapter's paragraphs are
 identical to the analysed ones: speaker entries are paragraph indexes, so a
 different parse would attach names to the wrong lines. Books are matched by
-title (every local copy of that title gets the insights). Reruns replace rows.
-Refuses to run without LOCAL_DATA_DIR: production imports need a separate OK.
+title (every copy of that title gets the insights). Reruns replace rows.
+
+Two modes, both write only to a local SQLite file:
+- LOCAL_DATA_DIR=local      books and AI tables all local (offline demo).
+- AI_DB_PATH=local/ai.sqlite books read from Cloudflare (read-only), AI tables
+  local. Run from the repo root so the real .env supplies the credentials.
+Writing insights to production D1 needs a separate OK and isn't supported here.
 """
 from __future__ import annotations
 
@@ -47,10 +52,13 @@ def load_run(run_dir: str):
     return model, records
 
 
-async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None) -> Counter:
-    """Import one run. `read_paragraphs(r2_key)` returns a chapter's stored
-    paragraphs. Returns counts: imported / failed_in_eval / text_differs /
+async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None,
+                     ai_db=None) -> Counter:
+    """Import one run. Books and chapters are read from `d1`; insights are
+    written to `ai_db` (default `d1`). `read_paragraphs(r2_key)` returns a
+    chapter's stored paragraphs. Returns counts: imported / failed_in_eval / text_differs /
     no_local_book / no_local_chapter."""
+    ai_db = ai_db if ai_db is not None else d1
     model, records = load_run(run_dir)
     label = label or f"{model} ({os.path.basename(os.path.normpath(run_dir))})"
     counts: Counter = Counter()
@@ -78,7 +86,7 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
             if _digest(read_paragraphs(rows[0]["r2_content_path"])) != want:
                 counts["text_differs"] += 1
                 continue
-            await d1.execute(
+            await ai_db.execute(
                 "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
                 "characters, speakers, mood_tags, is_story, model, prompt_version) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -88,7 +96,7 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                  json.dumps(rec.get("mood_tags") or []),
                  int(rec.get("story", True) is not False), label, PROMPT_VERSION],
             )
-            await d1.execute(
+            await ai_db.execute(
                 "INSERT OR REPLACE INTO ai_jobs (novel_id, chapter_number, priority, status, "
                 "attempts) VALUES (?, ?, 0, 'done', 1)", [novel_id, chapter],
             )
@@ -97,22 +105,29 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
 
 
 def main() -> None:
-    if not os.environ.get("LOCAL_DATA_DIR"):
-        sys.exit("LOCAL_DATA_DIR is not set: this script only imports into the local database.")
-    os.environ.setdefault("SUPABASE_URL", "http://unused.local")
-    os.environ.setdefault("SUPABASE_KEY", "unused")
-    os.environ["LOCAL_DATA_DIR"] = os.path.abspath(os.environ["LOCAL_DATA_DIR"])
     runs = [os.path.abspath(r) for r in sys.argv[1:]]
-    # Settings read `.env` from the working directory: start from the local
-    # data folder so the real .env (production secrets) is never loaded.
-    os.chdir(os.environ["LOCAL_DATA_DIR"])
-    from app.core.d1_client import get_d1_client
+    if os.environ.get("AI_DB_PATH"):
+        os.environ["AI_DB_PATH"] = os.path.abspath(os.environ["AI_DB_PATH"])
+        os.environ.pop("LOCAL_DATA_DIR", None)
+    elif os.environ.get("LOCAL_DATA_DIR"):
+        os.environ.setdefault("SUPABASE_URL", "http://unused.local")
+        os.environ.setdefault("SUPABASE_KEY", "unused")
+        os.environ["LOCAL_DATA_DIR"] = os.path.abspath(os.environ["LOCAL_DATA_DIR"])
+        # Settings read `.env` from the working directory: start from the local
+        # data folder so the real .env (production secrets) is never loaded.
+        os.chdir(os.environ["LOCAL_DATA_DIR"])
+    else:
+        sys.exit("Set AI_DB_PATH or LOCAL_DATA_DIR: this script only writes to a local database.")
+    from app.core.d1_client import get_ai_db, get_d1_client
+    from app.core.local_d1 import LocalD1Client
     from app.services.cloudflare_service import get_chapter_paragraphs
 
     async def go():
-        d1 = get_d1_client()
+        d1, ai_db = get_d1_client(), get_ai_db()
+        if not isinstance(ai_db, LocalD1Client):
+            sys.exit("refusing: the AI tables would be written to Cloudflare")
         for run_dir in runs:
-            counts = await import_run(d1, run_dir, get_chapter_paragraphs)
+            counts = await import_run(d1, run_dir, get_chapter_paragraphs, ai_db=ai_db)
             print(f"{run_dir}: {dict(counts)}")
     asyncio.run(go())
 
