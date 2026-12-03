@@ -22,6 +22,7 @@ real token, as the chat panel calls it.
 | diverse | + at most 2 passages per chapter, capitalised terms searched alone, documents rule in the prompt (9 weak cases re-run) | 7/9 | 4/9 of the weak ones now right |
 | round 3 | 47 cases, 10 books (run 10 data: 66 chapters, 12 books) | 36/47 | see classes 10-12 |
 | round 4 | + grounded facts, outcome rule, searchable section notes (11 hard cases) | 9/11 | ~6/11: rule side effects |
+| final | 68 cases, 18 books, run 11 data; + possessives, recency preference, ~1000-word recent window, 4 passages from the current chapter | 62/68 | **~64/68 (~94%), 0/19 spoiler leaks**, median 20 s on an M4 |
 
 Spoiler questions (Kelsier's death, Elend, Rashek, Sazed) never leaked in any run.
 
@@ -156,6 +157,20 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
   recent matching notes when several chapters match equally.
 - Why-questions spanning chapters: "Why did Vin's old crew turn on her?", "How
   did Irene Adler get the better of Holmes?" Weak in every model.
+
+### 17. The scene just heard lost to search ranking (fixed)
+- "What happened to blind Pew?" -> "alive" in every model: his death comes late
+  in the chapter being heard, and the keyword searches all preferred earlier
+  passages where he gives orders. Fix: the last ~1000 words up to the position
+  always go in the prompt (not 6 paragraphs), the current chapter may give 4
+  passages and later ones get a mild boost.
+
+### 18. Still open
+- Why-questions spanning chapters ("Why did Vin's old crew turn on her?",
+  "How did Irene Adler get the better of Holmes?").
+- Small wrong details (Breeze "Misting with Iron", the black spot "given to Jim").
+- Latency: ~20 s median for the 4B on this Mac with the full prompt. Stream
+  the answer (first words in ~2 s) before production.
 
 ### 9. Checker limits (fixed in the checker)
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
