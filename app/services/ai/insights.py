@@ -344,6 +344,25 @@ def grounded(name: str, words: set[str]) -> bool:
     return bool(_name_words(name) & words)
 
 
+_PROPER = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z'’-]{2,})")
+
+
+def fact_grounded(fact: str, words: set[str]) -> bool:
+    """Every capitalised word inside a fact (names, places, titles) must be in
+    the chapter text. Catches facts the model brings from other books:
+    "Darrow escaped the Pits of Hathsin" in Red Rising (Hathsin is Mistborn)."""
+    for w in _PROPER.findall(fact):
+        if w.lower() not in words and w.lower().rstrip("'’s") not in words:
+            return False
+    return True
+
+
+def ground_characters(characters: list[dict], words: set[str]) -> list[dict]:
+    """Drop ungrounded facts; keep the character."""
+    return [{**c, "facts": [f for f in c.get("facts", []) if fact_grounded(f, words)]}
+            for c in characters]
+
+
 def merge_characters(groups: list[list[dict]]) -> list[dict]:
     """Merge per-part character lists, keyed by name or any alias."""
     merged: list[dict] = []
@@ -490,6 +509,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
                   if (c["name"].lower() in in_chapter
                       or any(a.lower() in in_chapter for a in c["aliases"]))
                   and any(grounded(n, words) for n in [c["name"], *c["aliases"]])]
+    characters = ground_characters(characters, words)
     moods: list[str] = []
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]

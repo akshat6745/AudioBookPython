@@ -471,6 +471,9 @@ SYSTEM = (
     "Say the story hasn't said so yet only when nothing in the notes bears on the "
     "question; if the notes cover part of it, answer that part and say what isn't known. "
     "Never claim that something did not happen or that no one else did it. "
+    "Questions about what will happen, how things end, or hidden truths (\"does X "
+    "marry Y\", \"is X secretly...\", \"does X die\") can't be answered with No: if the "
+    "notes don't show it, say the story hasn't revealed that yet. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
 

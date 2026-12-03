@@ -95,6 +95,10 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                     counts["text_differs"] += 1
                     continue
             speakers = {str(int(k) + shift): v for k, v in (rec.get("speakers") or {}).items()}
+            # Same fact grounding as the analysis now does (older runs lacked it).
+            from app.services.ai.insights import ground_characters, text_words
+            characters = ground_characters(
+                [{"facts": [], **c} for c in rec.get("characters") or []], text_words(paragraphs))
             sections = [{"end": int(x["end"]) + shift, "summary": x["summary"]}
                         for x in rec.get("sections") or []]
             await ai_db.execute(
@@ -103,7 +107,7 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [novel_id, chapter, rec.get("summary") or "",
                  json.dumps(sections, ensure_ascii=False),
-                 json.dumps(rec.get("characters") or [], ensure_ascii=False),
+                 json.dumps(characters, ensure_ascii=False),
                  json.dumps(speakers, ensure_ascii=False),
                  json.dumps(rec.get("mood_tags") or []),
                  int(rec.get("story", True) is not False), label,

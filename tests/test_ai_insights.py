@@ -542,3 +542,11 @@ def test_character_facts_are_validated_and_kept_per_chapter(d1):
     mara = next(c for c in json.loads(_row(d1, 2)["characters"]) if c["name"] == "Mara")
     assert mara["facts"] == ["Tomas warned Mara", "a", "b", "c"]  # strings only, at most 4
     assert "OLD" not in json.dumps(mara)  # earlier chapters' facts aren't copied forward
+
+
+def test_facts_naming_things_not_in_the_chapter_are_dropped():
+    words = insights.text_words(["Darrow climbed out of the shaft with Kieran. The Lambda clan cheered."])
+    chars = [{"name": "Darrow", "facts": ["Darrow escaped the Pits of Hathsin",  # other book
+                                          "Darrow climbed out of the shaft", "Darrow is a Lambda"]}]
+    assert insights.ground_characters(chars, words)[0]["facts"] == [
+        "Darrow climbed out of the shaft", "Darrow is a Lambda"]
