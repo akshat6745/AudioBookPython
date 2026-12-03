@@ -347,3 +347,19 @@ def test_epigraph_runs():
     assert epigraph_indexes({1, 2, 9}, 10) == {1, 2, 9}       # title line, epigraph, closing excerpt
     assert epigraph_indexes({5}, 10) == set()                  # a thought mid-chapter stays
     assert epigraph_indexes(set(range(8)), 10) == set()        # a chapter that is one letter
+
+
+def test_ask_stops_when_the_ai_budget_is_used_up(env, monkeypatch):
+    """Hosted chat: one limit for everyone, checked before the model call."""
+    d1, chat = env
+    chat.name = "workers_ai"
+    monkeypatch.setattr(settings, "AI_DAILY_NEURON_CAP", 100, raising=False)
+    monkeypatch.setattr(settings, "AI_MONTHLY_BUDGET_USD", 0, raising=False)
+    from app.services.ai import budget
+    from app.services.ai.provider import Usage as U
+    run(budget.record(d1, U("workers_ai", 100)))
+    _at(d1, 2, 1)
+    calls = len(chat.calls)
+    with pytest.raises(HTTPException) as e:
+        _ask("What did Mara hide?")
+    assert e.value.status_code == 503 and len(chat.calls) == calls

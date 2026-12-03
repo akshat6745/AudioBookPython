@@ -339,3 +339,37 @@ def test_workers_ai_accepts_an_already_parsed_object():
 def test_workers_ai_errors_raise_provider_error(response):
     with pytest.raises(ProviderError):
         _run(_provider_with(lambda r: response).complete("s", "u", {}, 10))
+
+
+# ── One monthly dollar limit for the whole app ────────────────────────────────
+
+def test_workers_ai_is_free_under_the_daily_cap_and_stops_at_it_without_a_budget(d1):
+    from app.services.ai.provider import WORKERS_AI
+    assert _run(budget.can_spend(d1, WORKERS_AI)) is True
+    _run(budget.record(d1, Usage(WORKERS_AI, settings.AI_DAILY_NEURON_CAP)))
+    assert _run(budget.can_spend(d1, WORKERS_AI)) is False      # budget 0: never pay
+
+
+def test_monthly_dollar_cap_covers_all_users_and_days(d1, monkeypatch):
+    """$5 a month: beyond the free 10,000 neurons a day, every neuron costs
+    $0.011/1000 and all of it counts against the one limit."""
+    from datetime import datetime, timezone
+    from app.services.ai.provider import WORKERS_AI
+    monkeypatch.setattr(settings, "AI_MONTHLY_BUDGET_USD", 5.0, raising=False)
+    day1 = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    day2 = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    # Day 1: 10,000 free + 300,000 paid neurons = $3.30.
+    _run(budget.record(d1, Usage(WORKERS_AI, 310_000), now=day1))
+    assert abs(_run(budget.month_spend_usd(d1, now=day2)) - 3.30) < 1e-6
+    _run(budget.record(d1, Usage(WORKERS_AI, 9_000), now=day2))   # day 2's free part
+    assert _run(budget.can_spend(d1, WORKERS_AI, now=day2)) is True
+    # Day 2: another 152,000 paid neurons = $1.67 -> $4.97 + margin > $5.
+    _run(budget.record(d1, Usage(WORKERS_AI, 153_000), now=day2))
+    assert _run(budget.can_spend(d1, WORKERS_AI, now=day2)) is False
+    # A new month starts from zero.
+    assert _run(budget.can_spend(d1, WORKERS_AI, now=datetime(2027, 1, 1, tzinfo=timezone.utc))) is True
+
+
+def test_own_machine_has_no_budget(d1):
+    from app.services.ai.provider import SELF_HOSTED
+    assert _run(budget.can_spend(d1, SELF_HOSTED)) is True

@@ -93,6 +93,10 @@ class ModelUnavailable(Exception):
     pass
 
 
+class BudgetUsedUp(ModelUnavailable):
+    """The app's AI allowance for the day/month is spent (all users together)."""
+
+
 def keywords(question: str) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z'’-]+", question)
     out: list[str] = []
@@ -743,6 +747,8 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                      {"role": "assistant", "content": turn["answer"][:1500]}]
     messages.append({"role": "user", "content": build_prompt(
         question, pos, summaries, sections, cast, excerpts, recent, labels, notes)})
+    if not await budget.can_spend(ai_db, getattr(chat, "name", "")):
+        raise BudgetUsedUp("AI budget for this period is used up")
     try:
         text, usage = await chat.chat(SYSTEM, messages, ANSWER_MAX_TOKENS)
     except Exception as e:  # noqa: BLE001

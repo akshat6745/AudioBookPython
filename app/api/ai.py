@@ -153,6 +153,10 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
     except ask_service.QuotaExceeded:
         raise HTTPException(status_code=429,
                             detail="That's all the questions for today. Back tomorrow!")
+    except ask_service.BudgetUsedUp:
+        raise HTTPException(status_code=503,
+                            detail="Story questions are resting for now: everyone's questions "
+                                   "share a daily allowance. Try again tomorrow.")
     except ask_service.ModelUnavailable:
         raise HTTPException(status_code=503,
                             detail="The story model isn't running right now.")

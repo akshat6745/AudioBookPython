@@ -118,7 +118,7 @@ class WorkersAIProvider:
             raise ProviderError(f"Workers AI error: {data.get('errors')}")
         result = data.get("result") or {}
         tokens = result.get("usage") or {}
-        neurons = workers_ai_neurons(
+        neurons = float(tokens.get("neurons") or 0) or workers_ai_neurons(
             int(tokens.get("prompt_tokens", 0)), int(tokens.get("completion_tokens", 0))
         )
         # usd stays 0: the daily neuron cap keeps us inside the free allowance.
@@ -169,6 +169,8 @@ class OpenAICompatChat:
         self._http = http
         # Hosted OpenAI-compatible APIs (Workers AI /ai/v1) need a key.
         self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        # Workers AI bills in neurons and counts against the AI budget.
+        self.name = WORKERS_AI if "api.cloudflare.com" in self.base_url else SELF_HOSTED
         # Hybrid Qwen3 models (Workers AI's 30B) think unless told not to:
         # thinking spends the token budget and adds seconds.
         self.no_think = no_think
@@ -203,6 +205,10 @@ class OpenAICompatChat:
             cut = max(text.rfind(". "), text.rfind("! "), text.rfind("? "))
             text = text[:cut + 1] if cut > 0 else text + "…"
         tokens = data.get("usage") or {}
+        if self.name == WORKERS_AI:   # Cloudflare reports the neurons it charges
+            return text, Usage(WORKERS_AI, float(tokens.get("neurons") or 0)
+                               or workers_ai_neurons(int(tokens.get("prompt_tokens", 0)),
+                                                     int(tokens.get("completion_tokens", 0))))
         units = float(tokens.get("prompt_tokens", 0)) + float(tokens.get("completion_tokens", 0))
         return text, Usage(SELF_HOSTED, units)
 

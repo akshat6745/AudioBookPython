@@ -64,7 +64,8 @@ class Settings(BaseSettings):
     AI_WORKERS_MODEL: str = "@cf/meta/llama-3.1-8b-instruct"
     # Neurons per UTC day; stays under the free 10,000.
     AI_DAILY_NEURON_CAP: int = 9000
-    # Paid providers only; 0 = paid disabled.
+    # Most the app may spend on AI per UTC month, all users together (Workers AI
+    # beyond the free allowance + paid providers). 0 = free usage only.
     AI_MONTHLY_BUDGET_USD: float = 0
     ANTHROPIC_API_KEY: Optional[str] = None
     # false: progress saves still queue AI jobs, but this server doesn't run
