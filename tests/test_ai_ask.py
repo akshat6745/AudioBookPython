@@ -258,7 +258,7 @@ def test_follow_up_is_searched_with_the_previous_turn(env, monkeypatch):
     d1, chat = env
     seen = {}
 
-    async def spy(ai_db, novel_id, question, pos, embed=None, cast=None):
+    async def spy(ai_db, novel_id, question, pos, embed=None, cast=None, notes=None):
         seen["q"] = question
         return []
 
@@ -273,3 +273,41 @@ def test_named_characters_get_relevant_facts_first():
     shown = ask_service._facts_for(c, "Who is Kelsier's brother?", asked_about=True)
     assert shown[0] == "Kelsier's brother is Marsh" and len(shown) == ask_service.NAMED_FACTS
     assert ask_service._facts_for(c, "x", asked_about=False) == c["facts"][-ask_service.FACTS_PER_CHARACTER:]
+
+
+class _FakeEmbed:
+    """Bag-of-words vectors: enough to rank notes by shared words."""
+    model = "fake-embed"
+    VOCAB = ["parents", "death", "letter", "boot", "gate", "bell", "sister", "thief", "secret", "king"]
+
+    async def embed(self, texts):
+        out = []
+        for t in texts:
+            v = [float(w in t.lower()) for w in self.VOCAB]
+            n = sum(x * x for x in v) ** 0.5 or 1.0
+            out.append([x / n for x in v])
+        return out
+
+
+def test_notes_come_from_sections_before_the_position(env):
+    d1, _ = env
+    d1.db.execute("UPDATE chapter_insights SET sections = ? WHERE chapter_number = 2",
+                  [json.dumps([{"end": 0, "summary": "Mara learns about the bell."},
+                               {"end": 1, "summary": "Mara hides the letter in her boot."}])])
+    d1.db.commit()
+    notes = run(ask_service.relevant_notes(d1, _FakeEmbed(), "book", "Where is the letter?",
+                                           ask_service.Position(3, 1)))
+    assert notes[0]["text"] == "Mara hides the letter in her boot." and notes[0]["start_index"] == 1
+    # Chapter 3's SECRET section ends at 3 (after paragraph 1); chapter 4 is ahead.
+    assert not [n for n in notes if n["chapter_number"] >= 3 and "SECRET" in n["text"]]
+    assert all(n["chapter_number"] <= 3 for n in notes)
+    # Inside chapter 3 only sections that ended before the paragraph count.
+    later = run(ask_service.relevant_notes(d1, _FakeEmbed(), "book", "secret king",
+                                           ask_service.Position(3, 2), limit=50))
+    assert [n["text"] for n in later if n["chapter_number"] == 3] == ["Ch3 start."]
+
+
+def test_possessive_names_match_the_character():
+    assert ask_service.keywords("Who is Kelsier's brother?") == ["kelsier", "brother"]
+    cast = [{"name": "Kelsier", "aliases": []}, {"name": "Vin", "aliases": []}]
+    assert [c["name"] for c in ask_service.named_in("Who is Kelsier’s brother?", cast)] == ["Kelsier"]

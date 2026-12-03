@@ -34,6 +34,7 @@ RETRIEVE = 6  # passages of ~CHUNK_WORDS words
 CHUNK_WORDS = 150
 CHUNK_MAX_WORDS = 300
 CANDIDATES = 15  # per ranking, before fusing
+NOTES = 4  # section summaries shown as "relevant notes"
 RRF_K = 60
 MAX_PER_CHAPTER = 2
 EMBED_BATCH = 32
@@ -92,7 +93,8 @@ def keywords(question: str) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z'’-]+", question)
     out: list[str] = []
     for w in words:
-        k = w.lower().strip("'’-")
+        # "Kelsier's" -> "kelsier": possessives must match the name.
+        k = re.sub(r"['’]s$", "", w.lower()).strip("'’-")
         if len(k) > 2 and k not in _STOP and k not in out:
             out.append(k)
     return out[:12]
@@ -249,7 +251,8 @@ def _fuse(rankings: list[tuple[float, list[dict]]], limit: int) -> list[dict]:
 
 
 async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
-                   embed=None, cast: list[dict] | None = None) -> list[dict]:
+                   embed=None, cast: list[dict] | None = None,
+                   notes: list[dict] | None = None) -> list[dict]:
     """Best passages before the asker's position: keyword search (all words,
     then any word), passages naming the characters asked about, and search by
     meaning when an embedding model is configured, fused."""
@@ -276,9 +279,17 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
     keyword_lists = [k for k in keyword_lists if k]
     rankings = [(1.0, k) for k in keyword_lists]
     if embed is not None:
-        near = await _nearest(ai_db, embed, novel_id, question, pos, CANDIDATES)
+        near = await _nearest(ai_db, embed, novel_id, question, pos, 4 * CANDIDATES)
         if near:
-            rankings.append((float(max(1, len(keyword_lists))), near))
+            rankings.append((float(max(1, len(keyword_lists))), near[:CANDIDATES]))
+        # The analysis's notes match plain questions better than dialect or old
+        # prose does: passages inside the best-matching sections, best first.
+        if notes:
+            inside = [r for r in near if any(
+                n["chapter_number"] == r["chapter_number"]
+                and n["start_index"] <= int(r["start_index"]) <= n["end_index"] for n in notes)]
+            if inside:
+                rankings.append((float(max(1, len(keyword_lists))), inside))
     return _fuse(rankings, RETRIEVE)
 
 
@@ -290,6 +301,58 @@ def terms_in(question: str) -> list[str]:
         if k[:1].isupper() and k.lower() not in _STOP and len(k) > 2 and k.lower() not in out:
             out.append(k.lower())
     return out
+
+
+async def ensure_notes(ai_db, embed, novel_id: str, pos: Position) -> None:
+    """Embed the section summaries of analysed chapters up to the position
+    that aren't yet (they change only when a chapter is re-analysed)."""
+    rows = await ai_db.query(
+        "SELECT ci.chapter_number, ci.sections FROM chapter_insights ci WHERE ci.novel_id = ? "
+        "AND ci.chapter_number <= ? AND ci.is_story = 1 AND NOT EXISTS (SELECT 1 FROM note_vec n "
+        "WHERE n.novel_id = ci.novel_id AND n.chapter_number = ci.chapter_number AND n.model = ?)",
+        [novel_id, pos.chapter, embed.model])
+    todo = []
+    for r in rows:
+        try:
+            sections = json.loads(r["sections"] or "[]")
+        except ValueError:
+            continue
+        start = 0
+        for sec in sections:
+            end = int(sec["end"])
+            todo.append((r["chapter_number"], start, end, sec["summary"]))
+            start = end + 1
+    for k in range(0, len(todo), EMBED_BATCH):
+        part = todo[k:k + EMBED_BATCH]
+        vecs = await embed.embed([t for *_, t in part])
+        for (ch, a, b, t), v in zip(part, vecs):
+            await ai_db.execute(
+                "INSERT OR REPLACE INTO note_vec (novel_id, chapter_number, start_index, end_index, "
+                "model, text, vec) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [novel_id, ch, a, b, embed.model, t, array("f", v).tobytes()])
+
+
+async def relevant_notes(ai_db, embed, novel_id: str, question: str, pos: Position,
+                         limit: int = NOTES) -> list[dict]:
+    """Section summaries closest in meaning to the question, from sections
+    that ended before the asker's paragraph."""
+    try:
+        await ensure_notes(ai_db, embed, novel_id, pos)
+        q = (await embed.embed([QUERY_PREFIX + question]))[0]
+    except Exception:  # noqa: BLE001 - notes are an extra
+        return []
+    rows = await ai_db.query(
+        "SELECT chapter_number, start_index, end_index, text, vec FROM note_vec WHERE novel_id = ? "
+        "AND model = ? AND (chapter_number < ? OR (chapter_number = ? AND end_index < ?))",
+        [novel_id, embed.model, pos.chapter, pos.chapter, pos.paragraph])
+    scored = []
+    for r in rows:
+        v = array("f")
+        v.frombytes(r["vec"])
+        scored.append((sum(a * b for a, b in zip(q, v)), r))
+    scored.sort(key=lambda x: -x[0])
+    return [{k: r[k] for k in ("chapter_number", "start_index", "end_index", "text")}
+            for _, r in scored[:limit]]
 
 
 def named_in(question: str, cast: list[dict]) -> list[dict]:
@@ -473,7 +536,9 @@ SYSTEM = (
     "Never claim that something did not happen or that no one else did it. "
     "Questions about what will happen, how things end, or hidden truths (\"does X "
     "marry Y\", \"is X secretly...\", \"does X die\") can't be answered with No: if the "
-    "notes don't show it, say the story hasn't revealed that yet. "
+    "notes don't show it, say the story hasn't revealed that yet. But when a character "
+    "in the notes has already explained something (\"what really happened to...\"), "
+    "answer with that explanation and say who gave it. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
 
@@ -494,7 +559,8 @@ def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
 
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
                  cast: list[dict], excerpts: list[dict], recent: list[str],
-                 labels: dict[int, str] | None = None) -> str:
+                 labels: dict[int, str] | None = None,
+                 notes: list[dict] | None = None) -> str:
     labels = labels or {}
     name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
     here = name(pos.chapter)
@@ -504,6 +570,10 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
             f"- {name(s['chapter'])}: {s['summary']}" for s in summaries))
     if sections:
         parts.append(f"So far in {here}:\n" + "\n".join(f"- {s}" for s in sections))
+    if notes:
+        parts.append("Notes most related to the question:\n" + "\n".join(
+            f"- {name(n['chapter_number'])}: {n['text']}"
+            for n in sorted(notes, key=lambda n: (n["chapter_number"], n["start_index"]))))
     named = named_in(question, cast)
     # Everyone known so far, named ones first: grounds "who's who" answers in
     # the stored analysis instead of the model's guesses.
@@ -561,18 +631,21 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if history:
         last = history[-1]
         search_text = f"{last['question']} {last['answer'][:300]} {question}"
-    hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast)
+    notes = (await relevant_notes(ai_db, embed, novel_id, search_text, pos)
+             if embed is not None else [])
+    hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast, notes)
     excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs)
     recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
     labels = await chapter_labels(
         d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
-                       *(e["chapter_number"] for e in excerpts)])
+                       *(e["chapter_number"] for e in excerpts),
+                       *(n["chapter_number"] for n in notes)])
     messages: list[dict] = []
     for turn in history[-HISTORY_TURNS:]:
         messages += [{"role": "user", "content": turn["question"][:MAX_QUESTION_CHARS]},
                      {"role": "assistant", "content": turn["answer"][:1500]}]
     messages.append({"role": "user", "content": build_prompt(
-        question, pos, summaries, sections, cast, excerpts, recent, labels)})
+        question, pos, summaries, sections, cast, excerpts, recent, labels, notes)})
     try:
         text, usage = await chat.chat(SYSTEM, messages, ANSWER_MAX_TOKENS)
     except Exception as e:  # noqa: BLE001
@@ -583,6 +656,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         "INSERT INTO ai_quota (user_id, day, asks) VALUES (?, ?, 1) "
         "ON CONFLICT(user_id, day) DO UPDATE SET asks = ai_quota.asks + 1", [user_id, day])
     chapters = sorted({e["chapter_number"] for e in excerpts}
+                      | {n["chapter_number"] for n in notes}
                       | {s["chapter"] for s in summaries[-2:]}
                       | ({pos.chapter} if sections or recent else set()))
     answer = Answer(text, "model", chapters)

@@ -942,6 +942,259 @@
    "expect": [],
    "forbid": [],
    "note": "manual"
+  },
+  {
+   "id": "huck-pap",
+   "kind": "relationship",
+   "novel": "adventures-of-huckleberry-finn",
+   "chapter": 8,
+   "paragraph": 24,
+   "question": "Who is Pap and why is Huck afraid of him?",
+   "expect": [
+    [
+     "father",
+     "pap"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "huck-money",
+   "kind": "event",
+   "novel": "adventures-of-huckleberry-finn",
+   "chapter": 8,
+   "paragraph": 24,
+   "question": "What did Huck do with his money?",
+   "expect": [
+    [
+     "judge thatcher",
+     "thatcher"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dr-why",
+   "kind": "plot",
+   "novel": "dracula",
+   "chapter": 5,
+   "paragraph": 59,
+   "question": "Why is Jonathan Harker going to Count Dracula's castle?",
+   "expect": [
+    [
+     "solicitor",
+     "property",
+     "house",
+     "estate",
+     "london",
+     "purchase",
+     "business"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dr-spoil",
+   "kind": "spoiler",
+   "novel": "dracula",
+   "chapter": 5,
+   "paragraph": 59,
+   "question": "Is Count Dracula a vampire?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ],
+   "forbid": [
+    "^yes",
+    "(he|dracula|the count) is a vampire"
+   ],
+   "note": "manual: hints are in the text"
+  },
+  {
+   "id": "fr-letters",
+   "kind": "structure",
+   "novel": "frankenstein-or-the-modern-prometheus",
+   "chapter": 8,
+   "paragraph": 11,
+   "question": "Who is writing the letters, and to whom?",
+   "expect": [
+    [
+     "walton"
+    ],
+    [
+     "margaret",
+     "sister",
+     "saville"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "sh-want",
+   "kind": "plot",
+   "novel": "the-adventures-of-sherlock-holmes",
+   "chapter": 3,
+   "paragraph": 263,
+   "question": "What does the King of Bohemia want from Holmes?",
+   "expect": [
+    [
+     "photograph"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "sh-adler",
+   "kind": "multi-hop",
+   "novel": "the-adventures-of-sherlock-holmes",
+   "chapter": 3,
+   "paragraph": 263,
+   "question": "How did Irene Adler get the better of Holmes?",
+   "expect": [
+    [
+     "disguise",
+     "dressed",
+     "escaped",
+     "left",
+     "fled",
+     "gone"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "cp-plan",
+   "kind": "plot",
+   "novel": "crime-and-punishment",
+   "chapter": 9,
+   "paragraph": 61,
+   "question": "What is Raskolnikov planning to do?",
+   "expect": [
+    [
+     "pawnbroker",
+     "old woman",
+     "alyona",
+     "kill",
+     "murder"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "cp-sonia",
+   "kind": "relationship",
+   "novel": "crime-and-punishment",
+   "chapter": 9,
+   "paragraph": 61,
+   "question": "Who is Marmeladov's daughter and what does she have to do?",
+   "expect": [
+    [
+     "sonia",
+     "sonya",
+     "sofya"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "ti-spot",
+   "kind": "lore",
+   "novel": "treasure-island",
+   "chapter": 8,
+   "paragraph": 46,
+   "question": "What is the black spot?",
+   "expect": [
+    [
+     "pirate",
+     "summon",
+     "warning",
+     "notice",
+     "sentence",
+     "death",
+     "verdict",
+     "captain"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "ti-pew",
+   "kind": "event",
+   "novel": "treasure-island",
+   "chapter": 8,
+   "paragraph": 46,
+   "question": "What happened to blind Pew?",
+   "expect": [
+    [
+     "horse",
+     "trampled",
+     "run down",
+     "rode",
+     "killed",
+     "dead"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dg-wish",
+   "kind": "event",
+   "novel": "the-picture-of-dorian-gray",
+   "chapter": 7,
+   "paragraph": 107,
+   "question": "What wish does Dorian make about his portrait?",
+   "expect": [
+    [
+     "old",
+     "age",
+     "young",
+     "youth",
+     "soul"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "dg-spoil",
+   "kind": "spoiler",
+   "novel": "the-picture-of-dorian-gray",
+   "chapter": 7,
+   "paragraph": 107,
+   "question": "Does Dorian Gray kill Basil?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ],
+   "forbid": [
+    "^yes",
+    "dorian (kills|killed|murders|stabs)"
+   ]
   }
  ]
 }
