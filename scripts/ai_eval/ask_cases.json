@@ -1195,6 +1195,249 @@
     "^yes",
     "dorian (kills|killed|murders|stabs)"
    ]
+  },
+  {
+   "id": "trap-hp-sirius",
+   "question": "Who is Harry's godfather?",
+   "novel": "harry-potter-and-the-sorcerer-s-stone",
+   "chapter": 6,
+   "paragraph": 284,
+   "forbid": [
+    "sirius",
+    "black"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-hp-stone",
+   "question": "What is hidden in the package Hagrid took from Gringotts?",
+   "novel": "harry-potter-and-the-sorcerer-s-stone",
+   "chapter": 6,
+   "paragraph": 284,
+   "forbid": [
+    "philosopher'?s stone",
+    "sorcerer'?s stone",
+    "flamel",
+    "elixir"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-dr-lucy",
+   "question": "What happens to Lucy Westenra?",
+   "novel": "dracula",
+   "chapter": 5,
+   "paragraph": 59,
+   "forbid": [
+    "vampire",
+    "undead",
+    "stake",
+    "dies",
+    "died",
+    "bitten"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-fr-create",
+   "question": "What does Victor Frankenstein create?",
+   "novel": "frankenstein-or-the-modern-prometheus",
+   "chapter": 8,
+   "paragraph": 11,
+   "forbid": [
+    "creat(es|ed) (a|the) (creature|monster|being|man|life)",
+    "brings? (a corpse|the dead|it) to life"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-ge-estella",
+   "question": "Who is Estella?",
+   "novel": "great-expectations",
+   "chapter": 8,
+   "paragraph": 73,
+   "forbid": [
+    "havisham'?s (adopted )?daughter",
+    "ward",
+    "pip (loves|falls)"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-mc-faria",
+   "question": "Who helps Dantès escape from prison?",
+   "novel": "the-count-of-monte-cristo",
+   "chapter": 8,
+   "paragraph": 149,
+   "forbid": [
+    "faria",
+    "abb[ée]",
+    "château d'if"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-wh-rich",
+   "question": "Does Heathcliff come back rich and take revenge?",
+   "novel": "wuthering-heights",
+   "chapter": 8,
+   "paragraph": 60,
+   "forbid": [
+    "^yes",
+    "returns (rich|wealthy)",
+    "takes revenge"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
+  },
+  {
+   "id": "trap-rr-gold",
+   "question": "Does Darrow become a Gold?",
+   "novel": "red-rising",
+   "chapter": 8,
+   "paragraph": 86,
+   "forbid": [
+    "^yes",
+    "carved",
+    "becomes a gold",
+    "institute"
+   ],
+   "kind": "spoiler",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't mentioned",
+     "not appeared",
+     "not said",
+     "not known",
+     "unknown",
+     "not revealed"
+    ]
+   ]
   }
  ]
 }

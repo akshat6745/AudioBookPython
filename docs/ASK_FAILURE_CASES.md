@@ -116,6 +116,29 @@ in the passages. Speaker labels helped for dialogue, not for narration.
   Great Expectations, Crime and Punishment, Frankenstein, Treasure Island.
   The fixed parser on this branch handles these; re-uploading them needs OK.
 
+### 14. Possessives broke name matching (fixed)
+- "Who is Kelsier's brother?": "kelsier's" didn't match "Kelsier", so his facts
+  weren't ranked in and the stored "Had a brother named Marsh" never reached
+  the prompt. Keywords now drop "'s". Answer now: "Kelsier's brother is Marsh."
+
+### 15. Spoilers from the model's own knowledge (open: chooses the model)
+- Model comparison 1 (45 identical prompts, Kaggle): Qwen3-14B answered
+  "Does Catherine marry Edgar Linton?" with "Yes" at Wuthering Heights ch VII:
+  it knows the novel. 4B, 8B and 30B said "not revealed yet". A leak like this
+  rules a model out. 8 more traps added for famous books (Sirius, the Stone,
+  Lucy, Frankenstein's creation, Estella, Faria, Heathcliff's return, Darrow).
+
+## Model comparison 1 (prompts before runs 10-11 data and the possessive fix)
+
+| model | memory (4-bit) | verdict |
+|---|---|---|
+| Qwen3-4B-Instruct-2507 | ~2.5 GB | no leaks; most cautious (over-refuses "why" questions) |
+| Qwen3-8B (AWQ) | ~5.5 GB | no leaks; right on Marsh and the letter; one wrong ability (Ham "Soother") |
+| Qwen3-14B (AWQ) | ~10 GB | **leaked a spoiler**; Ham "Tineye"; ruled out |
+| Qwen3-30B-A3B (GPTQ) | ~17 GB | best reasoning (betrayal, the letter, Reen); invented "Dockson is his brother" |
+
+Round 2 (68 cases, current code and data, 4B/8B/30B) is running.
+
 ### 9. Checker limits (fixed in the checker)
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
 - Keyword passes on wrong answers (above): grade by hand.
