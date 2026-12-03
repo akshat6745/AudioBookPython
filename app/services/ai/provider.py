@@ -162,20 +162,29 @@ class OpenAICompatChat:
 
     name = SELF_HOSTED
 
-    def __init__(self, base_url: str, model: str, http: Optional[httpx.AsyncClient] = None):
+    def __init__(self, base_url: str, model: str, http: Optional[httpx.AsyncClient] = None,
+                 api_key: str = "", no_think: bool = False):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self._http = http
+        # Hosted OpenAI-compatible APIs (Workers AI /ai/v1) need a key.
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        # Hybrid Qwen3 models (Workers AI's 30B) think unless told not to:
+        # thinking spends the token budget and adds seconds.
+        self.no_think = no_think
 
     async def chat(self, system: str, messages: list[dict], max_tokens: int):
         # Use a non-reasoning (instruct) model: a reasoning model spends the
         # token budget thinking and returns an empty or cut-off answer.
         msgs = [{"role": "system", "content": system}, *messages]
+        if self.no_think and msgs[-1]["role"] == "user":
+            msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + "\n/no_think"}
         payload = {"model": self.model, "messages": msgs, "max_tokens": max_tokens,
                    "temperature": 0.1, "stream": False}
         http = self._http or httpx.AsyncClient(timeout=120)
         try:
-            resp = await http.post(f"{self.base_url}/chat/completions", json=payload)
+            resp = await http.post(f"{self.base_url}/chat/completions", json=payload,
+                                   headers=self._headers)
         except httpx.HTTPError as e:
             raise ProviderError(f"chat model unreachable: {type(e).__name__}") from e
         finally:

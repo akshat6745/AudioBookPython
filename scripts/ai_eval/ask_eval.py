@@ -69,8 +69,15 @@ async def main() -> None:
     ap.add_argument("--url", default=os.environ.get("AI_CHAT_URL", "http://127.0.0.1:11434/v1"))
     ap.add_argument("--repeat", type=int, default=2)
     ap.add_argument("--only", default="")
-    ap.add_argument("--embed", default=os.environ.get("AI_EMBED_MODEL", ""),
+    # Same default as scripts/local/run_local.sh: an eval without embeddings
+    # tests a different app (three rounds once ran keyword-only by mistake).
+    ap.add_argument("--embed", default=os.environ.get("AI_EMBED_MODEL", "qwen3-embedding:0.6b"),
                     help="embedding model for search by meaning ('' = keyword only)")
+    ap.add_argument("--embed-url", default="http://127.0.0.1:11434/v1",
+                    help="where the embedding model runs (stays local when the chat is hosted)")
+    ap.add_argument("--key-env", default="",
+                    help="name of a .env variable holding the chat API key (hosted chat)")
+    ap.add_argument("--no-think", action="store_true", help="hybrid Qwen3: answer without thinking")
     a = ap.parse_args()
 
     from app.core.d1_client import get_ai_db, get_d1_client
@@ -82,8 +89,14 @@ async def main() -> None:
     if a.only:
         keep = set(a.only.split(","))
         cases = [c for c in cases if c["id"] in keep]
-    chat = Recorder(OpenAICompatChat(a.url, a.model))
-    embed = OpenAICompatEmbed(a.url, a.embed) if a.embed else None
+    key = ""
+    if a.key_env:
+        from dotenv import dotenv_values
+        key = dotenv_values(".env").get(a.key_env) or ""
+        if not key:
+            sys.exit(f"{a.key_env} is not set in .env")
+    chat = Recorder(OpenAICompatChat(a.url, a.model, api_key=key, no_think=a.no_think))
+    embed = OpenAICompatEmbed(a.embed_url, a.embed) if a.embed else None
     ai_db, d1 = get_ai_db(), get_d1_client()
     results = []
     for c in cases:
