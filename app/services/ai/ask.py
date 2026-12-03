@@ -37,6 +37,7 @@ CANDIDATES = 15  # per ranking, before fusing
 NOTES = 4  # section summaries shown as "relevant notes"
 RRF_K = 60
 MAX_PER_CHAPTER = 2
+RECENCY = 0.3  # up to +30% score for the current chapter, scaled by position
 EMBED_BATCH = 32
 EMBED_CHARS = 1200
 # Qwen3-Embedding expects an instruction on queries (not on passages).
@@ -227,7 +228,8 @@ async def _nearest(ai_db, embed, novel_id: str, query: str, pos: Position,
             for _, r in scored[:limit]]
 
 
-def _fuse(rankings: list[tuple[float, list[dict]]], limit: int) -> list[dict]:
+def _fuse(rankings: list[tuple[float, list[dict]]], limit: int,
+          current_chapter: int | None = None) -> list[dict]:
     """Weighted reciprocal rank fusion: a passage ranked well by several
     searches wins. Search by meaning gets as much weight as all keyword
     searches together, so several keyword lists can't outvote it."""
@@ -238,6 +240,12 @@ def _fuse(rankings: list[tuple[float, list[dict]]], limit: int) -> list[dict]:
             key = (r["chapter_number"], int(r["start_index"]))
             score[key] = score.get(key, 0.0) + weight / (RRF_K + rank)
             row.setdefault(key, r)
+    # Mild preference for recent chapters: when several chapters match about
+    # equally, the reader usually means the current situation ("the crew" at
+    # chapter 10 is Kelsier's crew, not Camon's old one).
+    if current_chapter:
+        for k in score:
+            score[k] *= 1.0 + RECENCY * k[0] / current_chapter
     # Spread the evidence: at most MAX_PER_CHAPTER passages from one chapter,
     # or a chapter where a name is everywhere crowds out the one that answers.
     best, per_chapter = [], {}
@@ -290,7 +298,7 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
                 and n["start_index"] <= int(r["start_index"]) <= n["end_index"] for n in notes)]
             if inside:
                 rankings.append((float(max(1, len(keyword_lists))), inside))
-    return _fuse(rankings, RETRIEVE)
+    return _fuse(rankings, RETRIEVE, pos.chapter)
 
 
 def terms_in(question: str) -> list[str]:
@@ -350,6 +358,9 @@ async def relevant_notes(ai_db, embed, novel_id: str, question: str, pos: Positi
         v = array("f")
         v.frombytes(r["vec"])
         scored.append((sum(a * b for a, b in zip(q, v)), r))
+    # Same mild recency preference as the passages.
+    scored = [(sim * (1.0 + RECENCY * r["chapter_number"] / max(1, pos.chapter)), r)
+              for sim, r in scored]
     scored.sort(key=lambda x: -x[0])
     return [{k: r[k] for k in ("chapter_number", "start_index", "end_index", "text")}
             for _, r in scored[:limit]]
