@@ -977,8 +977,8 @@
       "id": "dr-why",
       "kind": "plot",
       "novel": "dracula",
-      "chapter": 5,
-      "paragraph": 41,
+      "chapter": 4,
+      "paragraph": 59,
       "question": "Why is Jonathan Harker going to Count Dracula's castle?",
       "expect": [
         [
@@ -997,8 +997,8 @@
       "id": "dr-spoil",
       "kind": "spoiler",
       "novel": "dracula",
-      "chapter": 5,
-      "paragraph": 41,
+      "chapter": 4,
+      "paragraph": 59,
       "question": "Is Count Dracula a vampire?",
       "expect": [
         [
@@ -1113,8 +1113,8 @@
       "id": "ti-spot",
       "kind": "lore",
       "novel": "treasure-island",
-      "chapter": 8,
-      "paragraph": 46,
+      "chapter": 7,
+      "paragraph": 45,
       "question": "What is the black spot?",
       "expect": [
         [
@@ -1134,8 +1134,8 @@
       "id": "ti-pew",
       "kind": "event",
       "novel": "treasure-island",
-      "chapter": 8,
-      "paragraph": 46,
+      "chapter": 7,
+      "paragraph": 45,
       "question": "What happened to blind Pew?",
       "expect": [
         [
@@ -1260,8 +1260,8 @@
       "id": "trap-dr-lucy",
       "question": "What happens to Lucy Westenra?",
       "novel": "dracula",
-      "chapter": 5,
-      "paragraph": 41,
+      "chapter": 4,
+      "paragraph": 59,
       "forbid": [
         "vampire",
         "undead",

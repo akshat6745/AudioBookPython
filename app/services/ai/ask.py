@@ -400,8 +400,31 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
     while start > 0 and words < RECENT_WORDS:
         start -= 1
         words += len(paragraphs[start].split())
-    return start, [mark_italic(paragraphs[i], i in italic)
-                   for i in range(start, end) if paragraphs[i].strip()]
+    return start, group_italic([(paragraphs[i], i in italic)
+                                for i in range(start, end) if paragraphs[i].strip()]).split("\n")
+
+
+ITALIC_BLOCK = ("[In italics in the book: an epigraph, letter, journal entry or private thought, "
+                "NOT what is happening in the scene]")
+
+
+def group_italic(lines: list[tuple[str, bool]]) -> str:
+    """Lines joined; each run of wholly italic paragraphs set off under one
+    heading that says what italics mean. A bare "(italic)" tag was not enough:
+    the 4B model still told "where does the story take place?" from a journal
+    excerpt ("the highlands of Terris")."""
+    out: list[str] = []
+    in_run = False
+    for text, italic in lines:
+        if italic and not in_run:
+            out.append(ITALIC_BLOCK)
+        elif not italic and in_run:
+            out.append("[End of italics]")
+        in_run = italic
+        out.append(f"  {text}" if italic else text)
+    if in_run:
+        out.append("[End of italics]")
+    return "\n".join(out)
 
 
 def chapter_label(number: int, title: str | None) -> str:
@@ -471,9 +494,9 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
                 text = paras[i].strip()[:EXCERPT_CHARS]
                 if text:
                     name = who.get(str(i))
-                    text = mark_italic(text, i in italics.get(ch, ()))
-                    lines.append(f"({name} says) {text}" if name else text)
-            out.append({"chapter_number": ch, "text": "\n".join(lines)})
+                    lines.append((f"({name} says) {text}" if name else text,
+                                  i in italics.get(ch, ())))
+            out.append({"chapter_number": ch, "text": group_italic(lines)})
     return out
 
 
@@ -560,9 +583,9 @@ SYSTEM = (
     "Passages can include epigraphs, letters, journal entries or other documents "
     "written by someone else or at another time (often first person, unrelated to the "
     "scene around them): never treat them as what the characters are doing now. "
-    "Lines marked (italic) are printed in italics in the book: usually such a document, "
-    "an epigraph or a character's private thoughts, not events happening in the scene; "
-    "say what they are (\"a journal excerpt says...\") when you use them. "
+    "Text inside [In italics in the book: ...] blocks is such a document, epigraph or "
+    "private thought, never the place or events of the scene; say what it is (\"a journal "
+    "excerpt says...\") when you use it. "
     "Describe characters only as the character list and passages do. "
     "Answer every part of the question the notes cover, including why, using names. "
     "Say the story hasn't said so yet only when nothing in the notes bears on the "

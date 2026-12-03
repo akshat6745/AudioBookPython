@@ -32,8 +32,8 @@ from app.services.ai.provider import InvalidOutput
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
 MIN_STORY_WORDS = 100  # shorter chapters are front matter: no model call
-PROMPT_VERSION = 5  # 2: story flag, grounding; 3: section summaries; 4: character facts;
-                    # 5: italic paragraphs marked
+PROMPT_VERSION = 6  # 2: story flag, grounding; 3: section summaries; 4: character facts;
+                    # 5: italic paragraphs marked; 6: facts from italic thoughts count
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -48,7 +48,7 @@ SPEAKER_PART_CHARS = 16_000
 # this per call overflow max_tokens and truncate the JSON.
 SPEAKER_PART_LINES = 24
 SPEAKER_TOKENS_PER_LINE = 35
-STORY_MAX_TOKENS = 1000
+STORY_MAX_TOKENS = 2000  # 30 characters x 4 facts did not fit in 1000 (cut-off JSON)
 CONTEXT_CHARS = 200
 MAX_CAST_IN_PROMPT = 60
 SUMMARY_MAX_WORDS = 80
@@ -141,9 +141,10 @@ STORY_SYSTEM = (
     "copyright, contents, dedication, a preface or introduction by someone else, "
     "acknowledgements, about the author, adverts, a licence, or a part-title page "
     "holding only an epigraph. Otherwise true.\n"
-    "- Paragraphs starting (italic) are printed in italics in the book: usually an "
-    "epigraph, letter, journal excerpt or a character's thoughts, often from another "
-    "time. Never report one as an event of this chapter; mention it only as what it is.\n"
+    "- Paragraphs starting (italic) are printed in italics in the book: an epigraph, "
+    "letter, journal excerpt or a character's thoughts or memories. In the summary, never "
+    "tell an epigraph or journal excerpt as an event of this chapter. Characters and facts "
+    "they mention still count (a memory like 'Reen left her' is a fact about Reen).\n"
     "- sections: only if the text contains [Section n] markers: one entry per marker, "
     f"{{n, summary}}, at most {SECTION_MAX_WORDS} words, past tense, only what happens in "
     "that section. Do not split a section further. Without markers, give []."
@@ -628,3 +629,6 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
             rt.provider.model, PROMPT_VERSION,
         ],
     )
+    # Ask's searchable notes for this chapter came from the old sections.
+    await rt.ai_db.execute("DELETE FROM note_vec WHERE novel_id = ? AND chapter_number = ?",
+                           [job.novel_id, job.chapter_number])

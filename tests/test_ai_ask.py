@@ -322,7 +322,8 @@ def test_italic_paragraphs_are_labelled(env, monkeypatch):
     _at(d1, 3, 1)
     _ask("What did Mara hide in her boot?")
     sent = _sent(chat)
-    assert "(italic) She hid the letter in her boot." in sent       # passage, chapter 2
-    assert "(italic) It named her sister as the thief." in sent     # just heard, chapter 3
-    assert "Mara opened the letter." in sent and "(italic) Mara opened" not in sent
-    assert "Lines marked (italic)" in chat.calls[-1]["system"]
+    block = ask_service.ITALIC_BLOCK
+    assert json.dumps(f"{block}\n  She hid the letter in her boot.\n[End of italics]")[1:-1] in sent
+    assert json.dumps(f"{block}\n  It named her sister as the thief.")[1:-1] in sent   # just heard
+    assert "Mara opened the letter." in sent
+    assert "[In italics in the book: ...] blocks" in chat.calls[-1]["system"]

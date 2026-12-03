@@ -136,6 +136,9 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                  int(rec.get("story", True) is not False), label,
                  rec.get("prompt_version") or (3 if "sections" in rec else 2)],
             )
+            # The chapter's searchable notes were built from the old sections.
+            await ai_db.execute("DELETE FROM note_vec WHERE novel_id = ? AND chapter_number = ?",
+                                [novel_id, chapter_at])
             await ai_db.execute(
                 "INSERT OR REPLACE INTO ai_jobs (novel_id, chapter_number, priority, status, "
                 "attempts) VALUES (?, ?, 0, 'done', 1)", [novel_id, chapter_at],
