@@ -397,8 +397,16 @@ class FakeRuntime(Runtime):
         return {"summary": "Combined."}
 
 
+# Modal (modal_eval.py): vLLM is in the image and the weights are on a volume
+# downloaded by a CPU function, so the GPU only loads and runs.
+PREINSTALLED = os.environ.get("EVAL_PREINSTALLED") == "1"
+STAGED_ROOT = os.environ.get("EVAL_STAGED_ROOT")
+
+
 def check_caches(keys):
     """Stop at once (seconds, not minutes) if anything would need a download."""
+    if PREINSTALLED:
+        return None
     wd = wheels_dir()
     problems = []
     if wd is None:
@@ -449,6 +457,14 @@ def _copy_file_parallel(src, dst, threads=16, chunk=64 << 20):
 def stage_model(key):
     """Download a model from Hugging Face to local disk; timing in STAGED[key]."""
     t = time.time()
+    if STAGED_ROOT:
+        path = os.path.join(STAGED_ROOT, key)
+        if os.path.exists(os.path.join(path, "config.json")):
+            STAGED[key] = {"path": path, "seconds": 0, "on_volume": True}
+        else:
+            STAGED[key] = {"error": f"{key} not on the volume (run the download step)", "seconds": 0}
+        print(f"staged {key}: {json.dumps(STAGED[key])}", flush=True)
+        return
     repo, dst = MODELS[key][0], os.path.join(LOCAL_MODELS, key)
     os.environ.setdefault("HF_HUB_DISABLE_XET", "1")  # xet CDN gave 429/500s (PersonaVoice)
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
@@ -510,7 +526,7 @@ def main():
         th.start()
     if not DRY:
         sh("nvidia-smi --query-gpu=name,memory.total --format=csv")
-    install_seconds = install_offline(wd)
+    install_seconds = 0 if PREINSTALLED else install_offline(wd)
     for th in stagers:
         th.join()
     bad = [k for k in keys if "error" in STAGED.get(k, {"error": "missing"})]

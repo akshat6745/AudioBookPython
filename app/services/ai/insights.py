@@ -31,6 +31,7 @@ from app.services.ai.provider import InvalidOutput
 
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
+MIN_STORY_WORDS = 100  # shorter chapters are front matter: no model call
 PROMPT_VERSION = 5  # 2: story flag, grounding; 3: section summaries; 4: character facts;
                     # 5: italic paragraphs marked
 
@@ -482,9 +483,24 @@ load_paragraphs: Callable[[Any, Job], Awaitable[list[str]]] = _load_paragraphs
 
 # ── The job handler ───────────────────────────────────────────────────────────
 
+def story_schema(n_sections: int) -> dict:
+    """STORY_SCHEMA allowing at most as many section summaries as the text has
+    [Section n] markers (none without markers). A small model otherwise
+    invents sections for an unmarked chapter and writes until max tokens."""
+    schema = json.loads(json.dumps(STORY_SCHEMA))
+    schema["properties"]["sections"]["maxItems"] = n_sections
+    return schema
+
+
 async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
     """Summary, section summaries, characters and moods. Parts of a long
     chapter run concurrently; parts are made of whole sections."""
+    words = sum(len(p.split()) for p in paragraphs)
+    if words < MIN_STORY_WORDS:
+        # A title page, contents list or part title: nothing to summarise, and
+        # a model asked to will invent a plot ("Holmes and Watson investigate
+        # a missing letter" for "The Adventures of Sherlock Holmes / by ...").
+        return {"summary": "", "sections": [], "characters": [], "mood_tags": [], "story": False}
     cast_line = _cast_line(cast)
     sections = split_sections(paragraphs)
     section_texts = ["\n\n".join(paragraphs[a:b + 1]) for a, b in sections]
@@ -500,7 +516,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
         return f"{cast_line}\n\n{label}\n\n{text}"
 
     stories = await asyncio.gather(*(
-        _call_validated(rt, STORY_SYSTEM, prompt(n, part), STORY_SCHEMA,
+        _call_validated(rt, STORY_SYSTEM, prompt(n, part), story_schema(len(part) if len(part) > 1 else 0),
                         STORY_MAX_TOKENS + 60 * len(part),
                         lambda out, k=len(part): validate_story(out, k if k > 1 else 0))
         for n, part in enumerate(parts, 1)

@@ -111,6 +111,12 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
             if shift:
                 counts["title_paragraph_offset"] += 1
             chapter_at = new_chapter
+            from app.services.ai.insights import MIN_STORY_WORDS
+            if sum(len(p.split()) for p in analysed) < MIN_STORY_WORDS:
+                # Front matter: what a model wrote about a title page is invented.
+                rec = {**rec, "summary": "", "sections": [], "characters": [], "speakers": {},
+                       "mood_tags": [], "story": False}
+                counts["front_matter_cleared"] += 1
             speakers = {str(int(k) + shift): v for k, v in (rec.get("speakers") or {}).items()}
             # Same fact grounding as the analysis now does (older runs lacked it).
             from app.services.ai.insights import ground_characters, text_words

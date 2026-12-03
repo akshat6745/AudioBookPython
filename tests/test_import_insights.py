@@ -1,3 +1,4 @@
+import pytest
 """Importing eval results: only chapters whose text matches what was analysed."""
 
 import json
@@ -86,3 +87,9 @@ def test_stored_title_paragraph_shifts_speaker_indexes(tmp_path):
     assert json.loads(row["speakers"]) == {"1": "Mara"}  # '"Hello," said Mara.' is now line 1
     row = d1.rows("SELECT sections FROM chapter_insights WHERE chapter_number = 2")[0]
     assert json.loads(row["sections"]) == [{"end": 2, "summary": "Mara greets and leaves."}]
+
+
+@pytest.fixture(autouse=True)
+def _short_test_chapters_count_as_story(monkeypatch):
+    from app.services.ai import insights
+    monkeypatch.setattr(insights, "MIN_STORY_WORDS", 0)

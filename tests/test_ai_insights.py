@@ -558,3 +558,31 @@ def test_italic_paragraphs_are_labelled_for_the_model_without_moving_indexes():
     marked = with_italic_marks(paras, italic_set({"italic_paragraphs": "[0]"}))
     assert marked == ["(italic) Journal: the highlands of Terris.", "Vin hid.", "“Run,” said Kelsier."]
     assert with_italic_marks(paras, italic_set({"italic_paragraphs": None})) == paras
+
+
+def test_story_schema_allows_only_marked_sections():
+    from app.services.ai.insights import STORY_SCHEMA, story_schema
+    assert story_schema(0)["properties"]["sections"]["maxItems"] == 0
+    assert story_schema(3)["properties"]["sections"]["maxItems"] == 3
+    assert STORY_SCHEMA["properties"]["sections"]["maxItems"] == 12   # shared schema untouched
+
+
+def test_tiny_chapters_are_front_matter_without_a_model_call(monkeypatch):
+    import asyncio
+    from app.services.ai import insights
+
+    class NoModel:
+        async def complete(self, *a, **k):
+            raise AssertionError("no model call for a title page")
+
+    monkeypatch.setattr(insights, "MIN_STORY_WORDS", 100)
+    out = asyncio.run(insights.analyse_story(NoModel(), ["The Adventures of Sherlock Holmes",
+                                                         "by Arthur Conan Doyle"], []))
+    assert out["story"] is False and out["summary"] == "" and out["characters"] == []
+
+
+@pytest.fixture(autouse=True)
+def _short_test_chapters_are_analysed(monkeypatch):
+    """The fixtures here are a few words long; the front-matter guard has its own test."""
+    from app.services.ai import insights
+    monkeypatch.setattr(insights, "MIN_STORY_WORDS", 0)
