@@ -4,6 +4,7 @@
     python push_kernel.py BUILD_DIR cache-model qwen3-30b-a3b
     python push_kernel.py BUILD_DIR dry   [KEY=VALUE ...]   # CPU
     python push_kernel.py BUILD_DIR gpu   [KEY=VALUE ...]   # GPU
+    python push_kernel.py BUILD_DIR chat-dry|chat-gpu EVAL_MODELS=a,b  # chat comparison
 
 vLLM's wheels come from the CPU cache notebook (no GPU quota). The eval
 notebooks have internet only to download model weights from Hugging Face,
@@ -56,6 +57,18 @@ def main():
         from run_eval import MODELS
         push(build, cache_model_id(key), "cache_model.py",
              {"CACHE_REPO": MODELS[key][0], "CACHE_DIR": key}, gpu=False, internet=True)
+    elif kind in ("chat-dry", "chat-gpu"):
+        # Chat model comparison: its own notebook, so it never replaces a
+        # running analysis notebook's version.
+        env = dict(kv.split("=", 1) for kv in rest)
+        env["EVAL_MODE"] = "chat"
+        if not env.get("EVAL_MODELS"):
+            sys.exit("EVAL_MODELS=... is required")
+        if kind == "chat-dry":
+            env["EVAL_DRY"] = "1"
+        slug = f"{USER}/audiobook-ai-chat" + ("-dry" if kind == "chat-dry" else "")
+        push(build, slug, "run_eval.py", env, gpu=(kind == "chat-gpu"), internet=True,
+             datasets=[DATASET], kernels=[CACHE_VLLM])
     elif kind in ("dry", "gpu"):
         env = dict(kv.split("=", 1) for kv in rest)
         models = [m for m in env.get("EVAL_MODELS", "").split(",") if m]

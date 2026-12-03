@@ -48,7 +48,14 @@ MODELS = {
     "granite4-micro": ("ibm-granite/granite-4.0-h-micro", [], (1542, 10158)),
     # Kaggle-backfill candidate (not on Workers AI).
     "qwen25-14b": ("Qwen/Qwen2.5-14B-Instruct-AWQ", [], None),
+    # Ask-the-book chat candidates (EVAL_MODE=chat): same prompts, compared.
+    "qwen3-4b-it": ("Qwen/Qwen3-4B-Instruct-2507", [], None),
+    "qwen3-8b-awq": ("Qwen/Qwen3-8B-AWQ", [], None),
+    "qwen3-14b-awq": ("Qwen/Qwen3-14B-AWQ", [], None),
 }
+# EVAL_MODE=chat: answer chat_prompts.jsonl ({id, system, messages, max_tokens},
+# built locally by scripts/ai_eval/ask_export_prompts.py) with each model.
+MODE = os.environ.get("EVAL_MODE", "analysis")
 ORDER = ["llama31-8b", "qwen25-14b", "qwen3-30b-a3b", "granite4-micro"]
 
 INPUT = os.environ.get("EVAL_INPUT_ROOT", "/kaggle/input")
@@ -316,6 +323,56 @@ async def eval_model(ins, key, books):
         open(log_path, "w").write("\n".join(lines[-200:]))
 
 
+async def chat_model(key, prompts):
+    """Answer every prompt with one model (served like the analysis)."""
+    import httpx
+    repo = MODELS[key][0]
+    log_path = f"{OUT}/{key}.log"
+    proc = start_server(STAGED[key]["path"], MODELS[key][1], log_path)
+    t0 = time.time()
+    summary = {"model": key, "repo": repo, "staged": STAGED[key]}
+    try:
+        if not wait_ready(proc):
+            summary["error"] = "server failed to start in time (see log)"
+            return summary
+        summary["load_seconds"] = round(time.time() - t0, 1)
+        t1 = time.time()
+        async with httpx.AsyncClient(timeout=300) as http:
+            async def one(pr):
+                body = {"model": "m", "temperature": 0.1, "max_tokens": pr.get("max_tokens", 350),
+                        "messages": [{"role": "system", "content": pr["system"]}, *pr["messages"]],
+                        "chat_template_kwargs": {"enable_thinking": False}}
+                t = time.time()
+                try:
+                    r = await http.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=body)
+                    r.raise_for_status()
+                    d = r.json()
+                    c = d["choices"][0]
+                    return {"id": pr["id"], "answer": (c["message"].get("content") or "").strip(),
+                            "finish": c.get("finish_reason"), "usage": d.get("usage"),
+                            "seconds": round(time.time() - t, 1)}
+                except Exception as e:  # noqa: BLE001
+                    return {"id": pr["id"], "error": f"{type(e).__name__}: {e}"[:300]}
+            limit = (T0 + TOTAL - 60 - time.time()) if TOTAL else None
+            try:
+                out = await asyncio.wait_for(asyncio.gather(*(one(p) for p in prompts)), timeout=limit)
+            except asyncio.TimeoutError:
+                out, summary["cut_at_hard_stop"] = [], True
+        with open(f"{OUT}/{key}.chat.jsonl", "w", encoding="utf-8") as f:
+            for o in out:
+                f.write(json.dumps(o, ensure_ascii=False) + "\n")
+        summary.update(answers=len(out), errors=sum("error" in o for o in out),
+                       run_seconds=round(time.time() - t1, 1))
+        return summary
+    except Exception as e:
+        summary["error"] = f"{type(e).__name__}: {e}"[:300]
+        return summary
+    finally:
+        stop_server(proc)
+        lines = open(log_path, errors="replace").read().splitlines()
+        open(log_path, "w").write("\n".join(lines[-200:]))
+
+
 class FakeRuntime(Runtime):
     """Dry run: answers like a model, instantly, so the data path is exercised."""
 
@@ -458,6 +515,20 @@ def main():
         print("STOP: staging failed for " + ", ".join(bad), flush=True)
         sys.exit(1)
     print(f"setup {time.time() - T0:.0f}s (install {install_seconds}s)", flush=True)
+    if MODE == "chat":
+        prompts = [json.loads(l) for l in open(os.path.join(IN_DIR, "chat_prompts.jsonl"),
+                                               encoding="utf-8")]
+        os.makedirs(OUT, exist_ok=True)
+        if DRY:
+            dry_run_chat(keys, prompts, install_seconds)
+            return
+        results = []
+        for key in keys:
+            print(f"== chat {key}", flush=True)
+            results.append(asyncio.run(chat_model(key, prompts)))
+            print(json.dumps(results[-1]), flush=True)
+            json.dump(results, open(f"{OUT}/summary.json", "w"), indent=1)
+        return
     ins = load_insights()
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
     want_books = [b for b in os.environ.get("EVAL_BOOKS", "").split(",") if b]
@@ -484,6 +555,28 @@ def main():
         results.append(asyncio.run(eval_model(ins, key, books)))
         print(json.dumps(results[-1]), flush=True)
         json.dump(results, open(f"{OUT}/summary.json", "w"), indent=1)
+
+
+def dry_run_chat(keys, prompts, install_seconds):
+    """Chat mode dry run: install, imports, every model staged, and each
+    model's chat template renders every prompt with thinking off."""
+    import vllm
+    from transformers import AutoTokenizer
+    report = {"vllm": vllm.__version__, "install_seconds": install_seconds,
+              "prompts": len(prompts), "setup_seconds": round(time.time() - T0)}
+    for k in keys:
+        tok = AutoTokenizer.from_pretrained(STAGED[k]["path"], local_files_only=True)
+        longest = 0
+        for pr in prompts:
+            msgs = [{"role": "system", "content": pr["system"]}, *pr["messages"]]
+            text = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True,
+                                           enable_thinking=False)
+            longest = max(longest, len(tok(text)["input_ids"]))
+        report[k] = {"staged": STAGED[k], "longest_prompt_tokens": longest}
+        if longest + 400 > MAX_LEN:
+            print("DRY RUN FAILED " + json.dumps(report), flush=True)
+            sys.exit(1)
+    print("DRY RUN OK " + json.dumps(report), flush=True)
 
 
 def dry_run(ins, keys, books, install_seconds):
