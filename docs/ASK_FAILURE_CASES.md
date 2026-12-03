@@ -204,6 +204,19 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
   convict wanted), yerin ("Lindon's former student": new, Dreadgod ch 9-12
   were re-analysed in run 13).
 
+### 21. Hosted chat: Workers AI qwen3.8-27b vs local 4B (2026-12-03)
+- Rounds 19-20 ran without embeddings by mistake (eval default was keyword
+  only); the eval now defaults to the app's embedding model. Corrected 4B
+  baseline with embeddings: 62/68 checker, ~65/68 by hand, 0 leaks.
+- Workers AI `@cf/qwen/qwen3.8-27b` (Cloudflare-hosted, zero data retention),
+  34-question subset (all hard cases + 8 traps), one run each: 32/34 checker,
+  **34/34 by hand** (reen-2, mare are checker misses), 0 leaks. Same subset on
+  the 4B: 28/34 checker, ~31/34 by hand. Fixes betrayal, beat-2, yerin, dockson.
+- Median 4.1 s per answer (4B on the Mac: ~20 s). ~184 neurons per answer
+  ($0.45/M in, $3.20/M out): the free 10k neurons/day = ~54 answers/day.
+- Thinking: "/no_think" did not stop qwen3.8's reasoning (200 hidden tokens on
+  a one-line answer); `chat_template_kwargs: {enable_thinking: false}` does.
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,

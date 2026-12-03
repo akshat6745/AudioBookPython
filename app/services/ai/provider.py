@@ -177,10 +177,10 @@ class OpenAICompatChat:
         # Use a non-reasoning (instruct) model: a reasoning model spends the
         # token budget thinking and returns an empty or cut-off answer.
         msgs = [{"role": "system", "content": system}, *messages]
-        if self.no_think and msgs[-1]["role"] == "user":
-            msgs[-1] = {**msgs[-1], "content": msgs[-1]["content"] + "\n/no_think"}
         payload = {"model": self.model, "messages": msgs, "max_tokens": max_tokens,
                    "temperature": 0.1, "stream": False}
+        if self.no_think:   # "/no_think" in the prompt did not stop qwen3.8 reasoning
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         http = self._http or httpx.AsyncClient(timeout=120)
         try:
             resp = await http.post(f"{self.base_url}/chat/completions", json=payload,
