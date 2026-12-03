@@ -116,6 +116,7 @@ def extract_chapters_from_toc(book) -> List[Dict]:
                 for tag in extra_soup(['script', 'style', 'nav', 'header', 'footer']):
                     tag.decompose()
                 content.extend(extract_content_from_soup(extra_soup))
+            content.extend(_lead_in_of_next_file(spine_items, starts, toc_entries, entry_index))
             
             if content and len(''.join(content).strip()) > 50:  # Only add if there's substantial content
                 chapters.append({
@@ -282,6 +283,48 @@ def _continuation_items(spine_items: List, starts: List[Optional[int]], k: int) 
     return spine_items[start + 1:end]
 
 
+def _lead_in_of_next_file(spine_items: List, starts: List[Optional[int]],
+                          toc_entries: List, k: int) -> List[str]:
+    """The end of entry k when the file split falls mid-chapter: the text at
+    the top of the file where the next entry starts, before that entry's
+    anchor (Moby-Dick: a file opens with the end of chapter 16, then the
+    anchor of chapter 17). Nothing when entry k is followed by another entry
+    in its own file, or the next entry starts at the top of its file."""
+    start = starts[k]
+    if start is None or start in starts[k + 1:]:
+        return []
+    end = min((s for s in starts if s is not None and s > start), default=None)
+    if end is None:
+        return []
+    nxt = next(e for e, s in zip(toc_entries, starts) if s == end)
+    anchor = (getattr(nxt, 'href', None) or '').partition('#')[2]
+    if not anchor:
+        return []
+    soup = BeautifulSoup(spine_items[end].content, 'html.parser')
+    for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
+        tag.decompose()
+    return extract_content_before(soup, anchor)
+
+
+def extract_content_before(soup: BeautifulSoup, stop_anchor: str) -> List[str]:
+    """The blocks of a file before the one holding `stop_anchor`."""
+    body = soup.find('body') or soup
+    stop = _within_body(_find_anchor(soup, stop_anchor), body)
+    if stop is None:
+        return []
+    container = body
+    while True:
+        kids = [c for c in container.children
+                if not (isinstance(c, NavigableString) and not str(c).strip())]
+        b = _child_containing(container, stop)
+        if b is None or b not in kids:
+            return []
+        if kids.index(b) == 0 and b is not stop and hasattr(b, 'children'):
+            container = b          # the anchor is inside the first block: look inside it
+            continue
+        return extract_content_from_elements(kids[:kids.index(b)])
+
+
 def flatten_toc(toc, result=None) -> List:
     """
     Recursively flatten the nested TOC structure.
@@ -377,11 +420,18 @@ def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
         return extract_content_from_elements(_blocks_from(start, body))
 
     container = body
+    from_top = False   # take the container from its first child
     if start is not None and stop is not None:
         # Descend while both anchors sit inside the same wrapper element.
         while True:
             a = _child_containing(container, start)
             b = _child_containing(container, stop)
+            if a is start and a is b and stop is not start and hasattr(a, 'children'):
+                # The start anchor wraps the next entry's anchor (a chapter
+                # <div> ending in an "END OF THE FIRST STAGE" heading): the
+                # chapter is start's own blocks up to that heading.
+                container, from_top = a, True
+                break
             if a is None or a is not b or a is start or a is stop or not hasattr(a, 'children'):
                 break
             container = a
@@ -389,7 +439,7 @@ def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
     children = [c for c in container.children
                 if not (isinstance(c, NavigableString) and not str(c).strip())]
     if start is not None:
-        first = _child_containing(container, start)
+        first = None if from_top else _child_containing(container, start)
         if first is not None and first in children:
             children = children[children.index(first):]
         if stop is not None:
