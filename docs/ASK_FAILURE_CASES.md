@@ -195,6 +195,15 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
   say Hagrid explained it), ge-graveyard (what the convict wanted), reen-1
   (misses that he left), setting (Terris).
 
+### 20. Epigraphs left out of plot questions (2026-12-03: ~64/68 by hand, 0 leaks)
+- Italic runs that open a chapter (after title lines) or close it are left out
+  of passages and the just-heard window unless the question is about
+  documents (journal, letter, epigraph...). "Where does the story take place?"
+  now: Luthadel / the Final Empire, no Terris. reen-1 passes again.
+- Still wrong: betrayal, hp-parents (over-refusal), ge-graveyard (what the
+  convict wanted), yerin ("Lindon's former student": new, Dreadgod ch 9-12
+  were re-analysed in run 13).
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,
