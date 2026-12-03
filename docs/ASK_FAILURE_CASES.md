@@ -137,7 +137,25 @@ in the passages. Speaker labels helped for dialogue, not for narration.
 | Qwen3-14B (AWQ) | ~10 GB | **leaked a spoiler**; Ham "Tineye"; ruled out |
 | Qwen3-30B-A3B (GPTQ) | ~17 GB | best reasoning (betrayal, the letter, Reen); invented "Dockson is his brother" |
 
-Round 2 (68 cases, current code and data, 4B/8B/30B) is running.
+## Model comparison 2 (68 cases, 18 books, current code and data)
+
+| model | correct (graded by hand) | spoiler leaks (19 traps) | typical errors |
+|---|---|---|---|
+| **Qwen3-4B-Instruct-2507** | ~59/66 | **0** | over-refuses some "why"; once gives Camon's acts to Reen |
+| Qwen3-8B (AWQ) | ~56/66 | 1 mild (Snape "a professor", not yet in the text) | invents details ("Theron and Disten beat her", "Huck spent his money on paper") |
+| Qwen3-30B-A3B (GPTQ) | ~59/66 | **0** | best on "why", but invents when evidence is thin (Adler "destroyed letters") |
+
+**Decision: Qwen3-4B-Instruct for Ask.** With retrieval, notes and facts in
+place, the small model is as accurate as the 30B and the most faithful; 8B
+isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
+
+### 16. Open after comparison 2 (shared by all models)
+- Ambiguous questions pull older context: "Who hired the crew?" now gets
+  Camon's old crew (all three models), where comparison 1 said Yeden. The
+  searchable notes made the older scam easy to find. Idea: prefer the most
+  recent matching notes when several chapters match equally.
+- Why-questions spanning chapters: "Why did Vin's old crew turn on her?", "How
+  did Irene Adler get the better of Holmes?" Weak in every model.
 
 ### 9. Checker limits (fixed in the checker)
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
