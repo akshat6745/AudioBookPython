@@ -176,6 +176,25 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
 - Keyword passes on wrong answers (above): grade by hand.
 
+### 19. Re-upload + italic marking round (2026-12-03, 68 cases, ~63/68 by hand, 0 leaks)
+- Production books re-parsed; eval cases moved by paragraph text. Two cases had
+  been moved using an overwritten backup and pointed a chapter ahead (Pew):
+  re-located from the run-11 export of the original text.
+- Italic paragraphs reach Ask set off under "[In italics in the book: ...]".
+  The bare "(italic)" tag did nothing for the 4B model. With the heading it
+  says "the epigraphs mention Terris" but still lists Terris in the setting:
+  **setting still wrong** (the checker passes it; it only looks for Luthadel).
+- Analysis v5 rule "never report italics as events" made the 30B drop Reen
+  entirely (Vin's memories of him are italic thoughts) -> v6: facts in italic
+  thoughts count; Reen is back. Lesson: rules about a text type must say what
+  still counts, not only what to exclude.
+- Chapters under 100 words: no model call (a 9-word title page got an invented
+  Holmes plot). Story token budget 1000 -> 2000 (30 characters x 4 facts cut
+  the JSON off). Re-analysis/import now clears the chapter's stale Ask notes.
+- Still wrong: betrayal (why), hp-parents ("not revealed" although the notes
+  say Hagrid explained it), ge-graveyard (what the convict wanted), reen-1
+  (misses that he left), setting (Terris).
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,
