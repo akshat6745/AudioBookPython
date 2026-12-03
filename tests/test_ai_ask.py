@@ -320,10 +320,30 @@ def test_italic_paragraphs_are_labelled(env, monkeypatch):
     d1.db.execute("UPDATE chapters SET italic_paragraphs = '[1]' WHERE chapter_number IN (2, 3)")
     d1.db.commit()
     _at(d1, 3, 1)
-    _ask("What did Mara hide in her boot?")
+    _ask("What does the letter say Mara hid in her boot?")   # about a document: kept
     sent = _sent(chat)
     block = ask_service.ITALIC_BLOCK
     assert json.dumps(f"{block}\n  She hid the letter in her boot.\n[End of italics]")[1:-1] in sent
     assert json.dumps(f"{block}\n  It named her sister as the thief.")[1:-1] in sent   # just heard
     assert "Mara opened the letter." in sent
     assert "[In italics in the book: ...] blocks" in chat.calls[-1]["system"]
+
+
+def test_epigraphs_are_left_out_unless_the_question_is_about_documents(env):
+    """Chapter-opening/closing italic runs (Terris journal excerpts) are kept
+    away from plot questions; a question about the journal still gets them."""
+    d1, chat = env
+    d1.db.execute("UPDATE chapters SET italic_paragraphs = '[1]' WHERE chapter_number = 2")
+    d1.db.commit()
+    _at(d1, 3, 1)
+    _ask("What did Mara hide in her boot?")
+    assert "She hid the letter in her boot." not in _sent(chat)
+    _ask("What does the journal excerpt say about the boot?")
+    assert "She hid the letter in her boot." in _sent(chat)
+
+
+def test_epigraph_runs():
+    from app.services.ai.ask import epigraph_indexes
+    assert epigraph_indexes({1, 2, 9}, 10) == {1, 2, 9}       # title line, epigraph, closing excerpt
+    assert epigraph_indexes({5}, 10) == set()                  # a thought mid-chapter stays
+    assert epigraph_indexes(set(range(8)), 10) == set()        # a chapter that is one letter

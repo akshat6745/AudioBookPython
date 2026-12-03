@@ -381,8 +381,37 @@ def named_in(question: str, cast: list[dict]) -> list[dict]:
                                          for w in n.split() if len(w) > 2}]
 
 
+_DOCUMENT_WORDS = re.compile(
+    r"\b(epigraphs?|journals?|diar(y|ies)|letters?|logbooks?|excerpts?|notes?|wrote|writes|"
+    r"writing|written|quotes?|poems?|inscriptions?|records?|ars arcanum)\b", re.I)
+
+
+def wants_documents(question: str) -> bool:
+    """The question is about the in-world documents themselves."""
+    return bool(_DOCUMENT_WORDS.search(question))
+
+
+def epigraph_indexes(italic: set[int], n: int) -> set[int]:
+    """Wholly italic runs that open a chapter (after at most two title lines)
+    or close it: epigraphs and chapter-end journal excerpts. Not a run that is
+    most of the chapter (a chapter that is one letter is the story)."""
+    out: set[int] = set()
+    start = next((i for i in range(min(3, n)) if i in italic), None)
+    if start is not None:
+        i = start
+        while i in italic:
+            out.add(i)
+            i += 1
+    i = n - 1
+    while i >= 0 and i in italic:
+        out.add(i)
+        i -= 1
+    return out if len(out) <= n // 2 else set()
+
+
 async def recent_paragraphs(d1, novel_id: str, pos: Position,
-                            read_paragraphs: Callable[[str], Any]) -> tuple[int, list[str]]:
+                            read_paragraphs: Callable[[str], Any],
+                            skip_epigraphs: bool = False) -> tuple[int, list[str]]:
     """The stretch just heard: paragraphs up to and including the one being
     heard, about RECENT_WORDS words. Questions about the current scene ("what
     happened to Pew?") are answered from here whatever search ranks first.
@@ -395,13 +424,14 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
         return 0, []
     paragraphs = list(await asyncio.to_thread(read_paragraphs, rows[0]["r2_content_path"]))
     italic = italic_set(rows[0])
+    skip = epigraph_indexes(italic, len(paragraphs)) if skip_epigraphs else set()
     end = min(len(paragraphs), pos.paragraph + 1)
     start, words = end, 0
     while start > 0 and words < RECENT_WORDS:
         start -= 1
         words += len(paragraphs[start].split())
-    return start, group_italic([(paragraphs[i], i in italic)
-                                for i in range(start, end) if paragraphs[i].strip()]).split("\n")
+    return start, group_italic([(paragraphs[i], i in italic) for i in range(start, end)
+                                if paragraphs[i].strip() and i not in skip]).split("\n")
 
 
 ITALIC_BLOCK = ("[In italics in the book: an epigraph, letter, journal entry or private thought, "
@@ -450,7 +480,8 @@ async def chapter_labels(d1, novel_id: str, numbers) -> dict[int, str]:
 
 
 async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
-                   read_paragraphs: Callable[[str], Any]) -> list[dict]:
+                   read_paragraphs: Callable[[str], Any],
+                   skip_epigraphs: bool = False) -> list[dict]:
     """The retrieved passages' text in story order, adjacent ones merged,
     never past the asker's position. Quoted lines carry who says them (stored
     speaker analysis), so "my brother" is attributed to the right person."""
@@ -476,6 +507,9 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
         if ch not in paths:
             continue
         paras = list(await asyncio.to_thread(read_paragraphs, paths[ch]))
+        # Epigraphs and chapter-end excerpts: a small model tells them as the
+        # plot ("the story takes place in the highlands of Terris").
+        skip = epigraph_indexes(italics.get(ch, set()), len(paras)) if skip_epigraphs else set()
         last = len(paras) - 1 if ch < pos.chapter else min(len(paras) - 1, pos.paragraph)
         spans: list[list[int]] = []
         for lo, hi in sorted({(int(h["start_index"]), int(h["end_index"]))
@@ -492,11 +526,12 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
             lines = []
             for i in range(lo, hi + 1):
                 text = paras[i].strip()[:EXCERPT_CHARS]
-                if text:
+                if text and i not in skip:
                     name = who.get(str(i))
                     lines.append((f"({name} says) {text}" if name else text,
                                   i in italics.get(ch, ())))
-            out.append({"chapter_number": ch, "text": group_italic(lines)})
+            if lines:
+                out.append({"chapter_number": ch, "text": group_italic(lines)})
     return out
 
 
@@ -691,11 +726,13 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     notes = (await relevant_notes(ai_db, embed, novel_id, search_text, pos)
              if embed is not None else [])
     hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast, notes)
-    recent_start, recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
+    skip_epigraphs = not wants_documents(question)
+    recent_start, recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs,
+                                                   skip_epigraphs)
     # Passages already inside the stretch just heard would only repeat it.
     hits = [h for h in hits if not (h["chapter_number"] == pos.chapter
                                     and int(h["start_index"]) >= recent_start)]
-    excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs)
+    excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs, skip_epigraphs)
     labels = await chapter_labels(
         d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
                        *(e["chapter_number"] for e in excerpts),
