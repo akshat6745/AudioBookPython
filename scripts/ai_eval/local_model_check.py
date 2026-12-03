@@ -44,6 +44,7 @@ class OllamaRuntime:
         try:
             out = json.loads(text)
         except json.JSONDecodeError as e:
+            self.last_bad = text   # kept for diagnosis (--show-bad)
             raise InvalidOutput(f"invalid JSON: {e}") from e
         if not isinstance(out, dict):
             raise InvalidOutput("not an object")
@@ -94,6 +95,9 @@ async def main() -> int:
         except Exception as e:  # noqa: BLE001
             failed += 1
             print(f"FAIL {r['book'][:22]:22} ch{r['chapter']:<3} {type(e).__name__}: {str(e)[:200]}")
+            bad = getattr(rt.inner, "last_bad", "")
+            if bad:
+                print("       last bad output (tail):", bad[-600:].replace("\n", " "))
     print(f"\n{len(picked) - failed}/{len(picked)} chapters ok, {rt.inner.calls} calls")
     return 1 if failed else 0
 

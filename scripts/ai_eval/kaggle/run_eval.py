@@ -618,6 +618,9 @@ def dry_run(ins, keys, books, install_seconds):
             compiler = xgr.GrammarCompiler(xgr.TokenizerInfo.from_huggingface(tok))
             for name in ("STORY_SCHEMA", "SPEAKER_SCHEMA", "SUMMARY_SCHEMA"):
                 compiler.compile_json_schema(json.dumps(getattr(ins, name)))
+            if hasattr(ins, "story_schema"):   # per-part section caps, 0 included
+                for n in (0, 3):
+                    compiler.compile_json_schema(json.dumps(ins.story_schema(n)))
             report[k]["schemas_compile"] = "ok"
         except Exception as e:  # noqa: BLE001
             report[k]["schemas_compile"] = f"{type(e).__name__}: {e}"[:300]
