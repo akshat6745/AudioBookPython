@@ -31,7 +31,8 @@ from app.services.ai.provider import InvalidOutput
 
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
-PROMPT_VERSION = 4  # 2: story flag, grounding; 3: section summaries; 4: character facts
+PROMPT_VERSION = 5  # 2: story flag, grounding; 3: section summaries; 4: character facts;
+                    # 5: italic paragraphs marked
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -139,6 +140,9 @@ STORY_SYSTEM = (
     "copyright, contents, dedication, a preface or introduction by someone else, "
     "acknowledgements, about the author, adverts, a licence, or a part-title page "
     "holding only an epigraph. Otherwise true.\n"
+    "- Paragraphs starting (italic) are printed in italics in the book: usually an "
+    "epigraph, letter, journal excerpt or a character's thoughts, often from another "
+    "time. Never report one as an event of this chapter; mention it only as what it is.\n"
     "- sections: only if the text contains [Section n] markers: one entry per marker, "
     f"{{n, summary}}, at most {SECTION_MAX_WORDS} words, past tense, only what happens in "
     "that section. Do not split a section further. Without markers, give []."
@@ -429,17 +433,42 @@ async def known_cast(d1, novel_id: str, before_chapter: int) -> list[dict]:
     return merge_characters(groups)
 
 
+ITALIC_LABEL = "(italic)"
+
+
+def italic_set(row: dict) -> set[int]:
+    """Paragraph indexes the parser found wholly italic in the book (NULL for
+    chapters stored before it recorded them)."""
+    try:
+        return {i for i in json.loads(row.get("italic_paragraphs") or "[]") if isinstance(i, int)}
+    except (TypeError, ValueError):
+        return set()
+
+
+def mark_italic(text: str, italic: bool) -> str:
+    return f"{ITALIC_LABEL} {text}" if italic else text
+
+
+def with_italic_marks(paragraphs: list[str], italic) -> list[str]:
+    """Paragraphs as the model sees them: wholly italic ones labelled.
+    Indexes are unchanged, so speaker and section indexes still apply."""
+    italic = set(italic or ())
+    return [mark_italic(p, i in italic) for i, p in enumerate(paragraphs)]
+
+
 async def _load_paragraphs(d1, job: Job) -> list[str]:
     rows = await d1.query(
-        "SELECT r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        "SELECT r2_content_path, italic_paragraphs FROM chapters "
+        "WHERE novel_id = ? AND chapter_number = ?",
         [job.novel_id, job.chapter_number],
     )
     if not rows or not rows[0].get("r2_content_path"):
         raise PermanentJobError("chapter not found")
     try:
-        return list(await asyncio.to_thread(_read_paragraphs, rows[0]["r2_content_path"]))
+        paragraphs = list(await asyncio.to_thread(_read_paragraphs, rows[0]["r2_content_path"]))
     except FileNotFoundError as e:
         raise PermanentJobError(str(e)) from e
+    return with_italic_marks(paragraphs, italic_set(rows[0]))
 
 
 def _read_paragraphs(r2_key: str):

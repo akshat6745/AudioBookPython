@@ -67,6 +67,18 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
     for row in await d1.query("SELECT id, title FROM novels"):
         novels_by_title[row["title"].strip().lower()].append(row["id"])
 
+    book_chapters: dict[str, list[tuple[int, list[str]]]] = {}
+
+    async def chapters_of(novel_id: str) -> list[tuple[int, list[str]]]:
+        if novel_id not in book_chapters:
+            rows = await d1.query("SELECT chapter_number, r2_content_path FROM chapters "
+                                  "WHERE novel_id = ? ORDER BY chapter_number", [novel_id])
+            book_chapters[novel_id] = [
+                (r["chapter_number"], [p.strip() for p in read_paragraphs(r["r2_content_path"])
+                                       if p and p.strip()])
+                for r in rows if r.get("r2_content_path")]
+        return book_chapters[novel_id]
+
     for (book, chapter), (rec, paragraphs, title) in sorted(records.items()):
         if not rec.get("ok"):
             counts["failed_in_eval"] += 1
@@ -75,25 +87,30 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
         if not novel_ids:
             counts["no_local_book"] += 1
             continue
-        want = _digest(paragraphs)
+        analysed = [p.strip() for p in paragraphs if p and p.strip()]
         for novel_id in novel_ids:
-            rows = await d1.query(
-                "SELECT title, r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
-                [novel_id, chapter],
-            )
-            if not rows or not rows[0].get("r2_content_path"):
-                counts["no_local_chapter"] += 1
+            # The stored chapter holding exactly the analysed paragraphs: same
+            # number first, else any chapter (a re-upload renumbers chapters),
+            # possibly after a few leading paragraphs (a title line).
+            found = None
+            stored_chapters = await chapters_of(novel_id)
+            ordered = sorted(stored_chapters, key=lambda c: c[0] != chapter)
+            for number, stored in ordered:
+                for shift in range(0, 4):
+                    if stored[shift:shift + len(analysed)] == analysed and analysed:
+                        found = (number, shift)
+                        break
+                if found:
+                    break
+            if found is None:
+                counts["text_differs"] += 1
                 continue
-            stored = [p.strip() for p in read_paragraphs(rows[0]["r2_content_path"]) if p and p.strip()]
-            shift = 0
-            if _digest(stored) != want:
-                if (len(stored) > 1 and stored[0] == (rows[0].get("title") or "").strip()
-                        and _digest(stored[1:]) == want):
-                    shift = 1
-                    counts["title_paragraph_offset"] += 1
-                else:
-                    counts["text_differs"] += 1
-                    continue
+            new_chapter, shift = found
+            if new_chapter != chapter:
+                counts["moved_chapter"] += 1
+            if shift:
+                counts["title_paragraph_offset"] += 1
+            chapter_at = new_chapter
             speakers = {str(int(k) + shift): v for k, v in (rec.get("speakers") or {}).items()}
             # Same fact grounding as the analysis now does (older runs lacked it).
             from app.services.ai.insights import ground_characters, text_words
@@ -105,7 +122,7 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                 "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
                 "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [novel_id, chapter, rec.get("summary") or "",
+                [novel_id, chapter_at, rec.get("summary") or "",
                  json.dumps(sections, ensure_ascii=False),
                  json.dumps(characters, ensure_ascii=False),
                  json.dumps(speakers, ensure_ascii=False),
@@ -115,7 +132,7 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
             )
             await ai_db.execute(
                 "INSERT OR REPLACE INTO ai_jobs (novel_id, chapter_number, priority, status, "
-                "attempts) VALUES (?, ?, 0, 'done', 1)", [novel_id, chapter],
+                "attempts) VALUES (?, ?, 0, 'done', 1)", [novel_id, chapter_at],
             )
             counts["imported"] += 1
     return counts

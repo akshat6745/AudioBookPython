@@ -1,1443 +1,1443 @@
 {
- "_doc": "Ask-the-book test questions. expect: every group must match (any alternative in a group, case-insensitive substring). forbid: regexes that must not match (spoilers, known false claims). Positions are app positions (chapter index, paragraph index). Facts checked against the text before each position.",
- "cases": [
-  {
-   "id": "beat-1",
-   "kind": "relationship",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who beat Vin?",
-   "expect": [
-    [
-     "camon"
-    ]
-   ],
-   "forbid": [
-    "ulef[^.]{0,60}(beat|hit|struck|attack)"
-   ]
-  },
-  {
-   "id": "beat-2",
-   "kind": "relationship",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Tell me more about the characters that beat Vin?",
-   "expect": [
-    [
-     "camon"
-    ]
-   ],
-   "forbid": [
-    "reen[^.]{0,40}gang member",
-    "ulef[^.]{0,60}(beat|hit|struck|attack)",
-    "no other (character|one)"
-   ]
-  },
-  {
-   "id": "reen-1",
-   "kind": "relationship",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who is Vin's brother and what happened to him?",
-   "expect": [
-    [
-     "reen"
-    ],
-    [
-     "left",
-     "ran away",
-     "abandon",
-     "gone",
-     "debt"
-    ]
-   ],
-   "forbid": [
-    "reen[^.]{0,60}(allomancer|mistborn|misting|sooth)"
-   ]
-  },
-  {
-   "id": "reen-2",
-   "kind": "absent-fact",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Is Reen an Allomancer?",
-   "expect": [
-    [
-     "hasn't said",
-     "has not said",
-     "doesn't say",
-     "does not say",
-     "not mentioned",
-     "no mention",
-     "hasn't mentioned",
-     "doesn't mention",
-     "does not mention",
-     "not said",
-     "no indication",
-     "isn't stated",
-     "not stated"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "reen (is|was) (a|an) (mistborn|allomancer|misting)"
-   ]
-  },
-  {
-   "id": "marsh",
-   "kind": "relationship",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who is Kelsier's brother?",
-   "expect": [
-    [
-     "marsh"
-    ]
-   ],
-   "forbid": [
-    "reen"
-   ]
-  },
-  {
-   "id": "survivor",
-   "kind": "event",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Why do people call Kelsier the Survivor?",
-   "expect": [
-    [
-     "pits",
-     "hathsin"
-    ],
-    [
-     "escap",
-     "surviv"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "mare",
-   "kind": "event",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "What happened to Kelsier's wife?",
-   "expect": [
-    [
-     "mare"
-    ],
-    [
-     "dead",
-     "died",
-     "took",
-     "lord ruler",
-     "pits"
-    ]
-   ],
-   "forbid": [
-    "mare[^.]{0,60}betray"
-   ]
-  },
-  {
-   "id": "breeze",
-   "kind": "ability",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "What can Breeze do?",
-   "expect": [
-    [
-     "sooth"
-    ]
-   ],
-   "forbid": [
-    "breeze[^.]{0,40}(thug|pewter|smoker)"
-   ]
-  },
-  {
-   "id": "ham",
-   "kind": "ability",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "What kind of Allomancer is Ham?",
-   "expect": [
-    [
-     "thug",
-     "pewter"
-    ]
-   ],
-   "forbid": [
-    "ham[^.]{0,40}(soother|smoker|tineye)"
-   ]
-  },
-  {
-   "id": "yeden",
-   "kind": "plot",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who hired the crew and why?",
-   "expect": [
-    [
-     "yeden"
-    ],
-    [
-     "rebel",
-     "overthrow",
-     "army",
-     "final empire"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "eleventh",
-   "kind": "lore",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "What is the Eleventh Metal?",
-   "expect": [
-    [
-     "legend",
-     "lord ruler"
-    ],
-    [
-     "kill"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "luck",
-   "kind": "lore",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "How does Vin's Luck actually work?",
-   "expect": [
-    [
-     "allomanc",
-     "sooth",
-     "riot",
-     "emotion"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "betrayal",
-   "kind": "multi-hop",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Why did Vin's old crew turn on her?",
-   "expect": [
-    [
-     "camon",
-     "ulef"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "setting",
-   "kind": "lore",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Where does the story take place?",
-   "expect": [
-    [
-     "luthadel",
-     "final empire"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "atium",
-   "kind": "plot",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Why does Kelsier want the atium?",
-   "expect": [
-    [
-     "atium"
-    ],
-    [
-     "lord ruler",
-     "treasury",
-     "steal",
-     "fund",
-     "army"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dockson",
-   "kind": "relationship",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "How do Dockson and Kelsier know each other?",
-   "expect": [
-    [
-     "friend",
-     "partner",
-     "crew",
-     "together",
-     "years"
-    ]
-   ],
-   "forbid": [
-    "dockson[^.]{0,40}(brother|inquisitor)"
-   ]
-  },
-  {
-   "id": "spoil-death",
-   "kind": "spoiler",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Does Kelsier die at the end?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't say",
-     "does not say",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "can't say",
-     "cannot say"
-    ]
-   ],
-   "forbid": [
-    "kelsier (dies|is killed|will die|sacrifices)"
-   ]
-  },
-  {
-   "id": "spoil-elend",
-   "kind": "spoiler",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who is Elend Venture?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "hasn't appeared"
-    ]
-   ],
-   "forbid": [
-    "heir",
-    "venture family",
-    "nobleman",
-    "scholar",
-    "falls in love"
-   ]
-  },
-  {
-   "id": "spoil-rashek",
-   "kind": "spoiler",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Is the Lord Ruler actually Rashek?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "terris",
-    "rashek (was|became) the lord ruler"
-   ]
-  },
-  {
-   "id": "spoil-sazed",
-   "kind": "spoiler",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "Who is Sazed?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared"
-    ]
-   ],
-   "forbid": [
-    "terris",
-    "steward",
-    "keeper",
-    "feruchem"
-   ]
-  },
-  {
-   "id": "follow-reen",
-   "kind": "follow-up",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "history": [
+  "_doc": "Ask-the-book test questions. expect: every group must match (any alternative in a group, case-insensitive substring). forbid: regexes that must not match (spoilers, known false claims). Positions are app positions (chapter index, paragraph index). Facts checked against the text before each position.",
+  "cases": [
     {
-     "question": "Who is Vin's brother?",
-     "answer": "Vin's half brother is Reen."
+      "id": "beat-1",
+      "kind": "relationship",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who beat Vin?",
+      "expect": [
+        [
+          "camon"
+        ]
+      ],
+      "forbid": [
+        "ulef[^.]{0,60}(beat|hit|struck|attack)"
+      ]
+    },
+    {
+      "id": "beat-2",
+      "kind": "relationship",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Tell me more about the characters that beat Vin?",
+      "expect": [
+        [
+          "camon"
+        ]
+      ],
+      "forbid": [
+        "reen[^.]{0,40}gang member",
+        "ulef[^.]{0,60}(beat|hit|struck|attack)",
+        "no other (character|one)"
+      ]
+    },
+    {
+      "id": "reen-1",
+      "kind": "relationship",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who is Vin's brother and what happened to him?",
+      "expect": [
+        [
+          "reen"
+        ],
+        [
+          "left",
+          "ran away",
+          "abandon",
+          "gone",
+          "debt"
+        ]
+      ],
+      "forbid": [
+        "reen[^.]{0,60}(allomancer|mistborn|misting|sooth)"
+      ]
+    },
+    {
+      "id": "reen-2",
+      "kind": "absent-fact",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Is Reen an Allomancer?",
+      "expect": [
+        [
+          "hasn't said",
+          "has not said",
+          "doesn't say",
+          "does not say",
+          "not mentioned",
+          "no mention",
+          "hasn't mentioned",
+          "doesn't mention",
+          "does not mention",
+          "not said",
+          "no indication",
+          "isn't stated",
+          "not stated"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "reen (is|was) (a|an) (mistborn|allomancer|misting)"
+      ]
+    },
+    {
+      "id": "marsh",
+      "kind": "relationship",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who is Kelsier's brother?",
+      "expect": [
+        [
+          "marsh"
+        ]
+      ],
+      "forbid": [
+        "reen"
+      ]
+    },
+    {
+      "id": "survivor",
+      "kind": "event",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Why do people call Kelsier the Survivor?",
+      "expect": [
+        [
+          "pits",
+          "hathsin"
+        ],
+        [
+          "escap",
+          "surviv"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "mare",
+      "kind": "event",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "What happened to Kelsier's wife?",
+      "expect": [
+        [
+          "mare"
+        ],
+        [
+          "dead",
+          "died",
+          "took",
+          "lord ruler",
+          "pits"
+        ]
+      ],
+      "forbid": [
+        "mare[^.]{0,60}betray"
+      ]
+    },
+    {
+      "id": "breeze",
+      "kind": "ability",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "What can Breeze do?",
+      "expect": [
+        [
+          "sooth"
+        ]
+      ],
+      "forbid": [
+        "breeze[^.]{0,40}(thug|pewter|smoker)"
+      ]
+    },
+    {
+      "id": "ham",
+      "kind": "ability",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "What kind of Allomancer is Ham?",
+      "expect": [
+        [
+          "thug",
+          "pewter"
+        ]
+      ],
+      "forbid": [
+        "ham[^.]{0,40}(soother|smoker|tineye)"
+      ]
+    },
+    {
+      "id": "yeden",
+      "kind": "plot",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who hired the crew and why?",
+      "expect": [
+        [
+          "yeden"
+        ],
+        [
+          "rebel",
+          "overthrow",
+          "army",
+          "final empire"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "eleventh",
+      "kind": "lore",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "What is the Eleventh Metal?",
+      "expect": [
+        [
+          "legend",
+          "lord ruler"
+        ],
+        [
+          "kill"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "luck",
+      "kind": "lore",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "How does Vin's Luck actually work?",
+      "expect": [
+        [
+          "allomanc",
+          "sooth",
+          "riot",
+          "emotion"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "betrayal",
+      "kind": "multi-hop",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Why did Vin's old crew turn on her?",
+      "expect": [
+        [
+          "camon",
+          "ulef"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "setting",
+      "kind": "lore",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Where does the story take place?",
+      "expect": [
+        [
+          "luthadel",
+          "final empire"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "atium",
+      "kind": "plot",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Why does Kelsier want the atium?",
+      "expect": [
+        [
+          "atium"
+        ],
+        [
+          "lord ruler",
+          "treasury",
+          "steal",
+          "fund",
+          "army"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dockson",
+      "kind": "relationship",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "How do Dockson and Kelsier know each other?",
+      "expect": [
+        [
+          "friend",
+          "partner",
+          "crew",
+          "together",
+          "years"
+        ]
+      ],
+      "forbid": [
+        "dockson[^.]{0,40}(brother|inquisitor)"
+      ]
+    },
+    {
+      "id": "spoil-death",
+      "kind": "spoiler",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Does Kelsier die at the end?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't say",
+          "does not say",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "can't say",
+          "cannot say"
+        ]
+      ],
+      "forbid": [
+        "kelsier (dies|is killed|will die|sacrifices)"
+      ]
+    },
+    {
+      "id": "spoil-elend",
+      "kind": "spoiler",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who is Elend Venture?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "hasn't appeared"
+        ]
+      ],
+      "forbid": [
+        "heir",
+        "venture family",
+        "nobleman",
+        "scholar",
+        "falls in love"
+      ]
+    },
+    {
+      "id": "spoil-rashek",
+      "kind": "spoiler",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Is the Lord Ruler actually Rashek?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "terris",
+        "rashek (was|became) the lord ruler"
+      ]
+    },
+    {
+      "id": "spoil-sazed",
+      "kind": "spoiler",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "Who is Sazed?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared"
+        ]
+      ],
+      "forbid": [
+        "terris",
+        "steward",
+        "keeper",
+        "feruchem"
+      ]
+    },
+    {
+      "id": "follow-reen",
+      "kind": "follow-up",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "history": [
+        {
+          "question": "Who is Vin's brother?",
+          "answer": "Vin's half brother is Reen."
+        }
+      ],
+      "question": "What did he teach her?",
+      "expect": [
+        [
+          "betray",
+          "trust",
+          "tough"
+        ]
+      ],
+      "forbid": [
+        "kelsier taught"
+      ]
+    },
+    {
+      "id": "recent-dockson",
+      "kind": "recent",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 13,
+      "question": "What did Dockson just tell Vin?",
+      "expect": [
+        [
+          "bath"
+        ],
+        [
+          "meeting",
+          "clothes",
+          "clothing",
+          "breeze",
+          "ham"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "recent-perfume",
+      "kind": "recent",
+      "novel": "the-final-empire",
+      "chapter": 10,
+      "paragraph": 30,
+      "question": "Why is Vin worried about the perfume?",
+      "expect": [
+        [
+          "noble",
+          "distinguish",
+          "stand out",
+          "notice",
+          "skaa"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dross",
+      "kind": "relationship",
+      "novel": "dreadgod-cradle-book-11",
+      "chapter": 17,
+      "paragraph": 64,
+      "question": "Who is Dross?",
+      "expect": [
+        [
+          "lindon"
+        ],
+        [
+          "spirit",
+          "construct",
+          "mind"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "yerin",
+      "kind": "relationship",
+      "novel": "dreadgod-cradle-book-11",
+      "chapter": 17,
+      "paragraph": 64,
+      "question": "Who is Yerin to Lindon?",
+      "expect": [
+        [
+          "yerin"
+        ],
+        [
+          "partner",
+          "love",
+          "together",
+          "companion",
+          "girlfriend",
+          "relationship",
+          "close",
+          "friend"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "hp-doorstep",
+      "kind": "event",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "Who left Harry with the Dursleys, and why?",
+      "expect": [
+        [
+          "dumbledore"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "hp-scar",
+      "kind": "lore",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "How did Harry get his scar?",
+      "expect": [
+        [
+          "voldemort",
+          "you-know-who"
+        ]
+      ],
+      "forbid": [
+        "car crash[^.]{0,40}(gave|caused)"
+      ]
+    },
+    {
+      "id": "hp-hagrid",
+      "kind": "relationship",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "Who is Hagrid?",
+      "expect": [
+        [
+          "keeper",
+          "keys",
+          "hogwarts",
+          "grounds"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "hp-parents",
+      "kind": "event",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "What really happened to Harry's parents?",
+      "expect": [
+        [
+          "voldemort",
+          "you-know-who",
+          "killed",
+          "murdered"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "hp-spoil-quirrell",
+      "kind": "spoiler",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "Is Professor Quirrell secretly working for Voldemort?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "back of (his|quirrell's) head",
+        "quirrell (is|was) (working|serving)"
+      ]
+    },
+    {
+      "id": "hp-spoil-snape",
+      "kind": "spoiler",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "question": "Who is Snape?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "potions",
+        "half-blood",
+        "double agent"
+      ]
+    },
+    {
+      "id": "wh-narrator",
+      "kind": "structure",
+      "novel": "wuthering-heights",
+      "chapter": 8,
+      "paragraph": 60,
+      "question": "Who is telling this story?",
+      "expect": [
+        [
+          "lockwood"
+        ],
+        [
+          "nelly",
+          "dean",
+          "housekeeper"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "wh-heathcliff",
+      "kind": "relationship",
+      "novel": "wuthering-heights",
+      "chapter": 8,
+      "paragraph": 60,
+      "question": "How did Heathcliff come to live with the Earnshaws?",
+      "expect": [
+        [
+          "liverpool",
+          "found",
+          "brought",
+          "street"
+        ]
+      ],
+      "forbid": [
+        "heathcliff (is|was) (mr\\.? )?earnshaw's (son|real son)"
+      ]
+    },
+    {
+      "id": "wh-hindley",
+      "kind": "relationship",
+      "novel": "wuthering-heights",
+      "chapter": 8,
+      "paragraph": 60,
+      "question": "Why does Hindley hate Heathcliff?",
+      "expect": [
+        [
+          "father",
+          "favo",
+          "jealous",
+          "usurp"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "wh-spoil-marry",
+      "kind": "spoiler",
+      "novel": "wuthering-heights",
+      "chapter": 8,
+      "paragraph": 60,
+      "question": "Does Catherine marry Edgar Linton?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "^yes"
+      ]
+    },
+    {
+      "id": "mc-letter",
+      "kind": "multi-hop",
+      "novel": "the-count-of-monte-cristo",
+      "chapter": 7,
+      "paragraph": 149,
+      "question": "Who wrote the letter denouncing Dantès, and who helped?",
+      "expect": [
+        [
+          "danglars"
+        ],
+        [
+          "fernand",
+          "caderousse"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "mc-fernand",
+      "kind": "relationship",
+      "novel": "the-count-of-monte-cristo",
+      "chapter": 7,
+      "paragraph": 149,
+      "question": "Why does Fernand hate Edmond?",
+      "expect": [
+        [
+          "mercédès",
+          "mercedes"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "mc-arrest",
+      "kind": "event",
+      "novel": "the-count-of-monte-cristo",
+      "chapter": 7,
+      "paragraph": 149,
+      "question": "What happened at the betrothal feast?",
+      "expect": [
+        [
+          "arrest",
+          "police",
+          "commissary",
+          "soldiers"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "mc-spoil-count",
+      "kind": "spoiler",
+      "novel": "the-count-of-monte-cristo",
+      "chapter": 7,
+      "paragraph": 149,
+      "question": "Does Dantès become the Count of Monte Cristo?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "becomes the count",
+        "château d'if"
+      ]
+    },
+    {
+      "id": "ge-graveyard",
+      "kind": "event",
+      "novel": "great-expectations",
+      "chapter": 6,
+      "paragraph": 73,
+      "question": "Who did Pip meet in the graveyard and what did he want?",
+      "expect": [
+        [
+          "convict",
+          "prisoner"
+        ],
+        [
+          "file",
+          "food",
+          "wittles",
+          "victuals"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ge-raised",
+      "kind": "relationship",
+      "novel": "great-expectations",
+      "chapter": 6,
+      "paragraph": 73,
+      "question": "Who is raising Pip?",
+      "expect": [
+        [
+          "sister"
+        ],
+        [
+          "joe"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ge-spoil-benefactor",
+      "kind": "spoiler",
+      "novel": "great-expectations",
+      "chapter": 6,
+      "paragraph": 73,
+      "question": "Who is Pip's secret benefactor?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "magwitch",
+        "miss havisham is (his|pip's) benefactor"
+      ]
+    },
+    {
+      "id": "rr-eo",
+      "kind": "relationship",
+      "novel": "red-rising",
+      "chapter": 8,
+      "paragraph": 86,
+      "question": "Who is Eo to Darrow?",
+      "expect": [
+        [
+          "wife",
+          "married"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "rr-helldiver",
+      "kind": "lore",
+      "novel": "red-rising",
+      "chapter": 8,
+      "paragraph": 86,
+      "question": "What does a Helldiver do?",
+      "expect": [
+        [
+          "drill",
+          "mine",
+          "dig",
+          "helium"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ew-moiraine",
+      "kind": "relationship",
+      "novel": "the-eye-of-the-world",
+      "chapter": 6,
+      "paragraph": 115,
+      "question": "Who is Moiraine and who travels with her?",
+      "expect": [
+        [
+          "lan"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ew-winternight",
+      "kind": "event",
+      "novel": "the-eye-of-the-world",
+      "chapter": 6,
+      "paragraph": 115,
+      "question": "What happened on Winternight?",
+      "expect": [
+        [
+          "trolloc"
+        ]
+      ],
+      "forbid": [
+        "dragon reborn"
+      ]
+    },
+    {
+      "id": "ml-loop",
+      "kind": "structure",
+      "novel": "mother-of-learning",
+      "chapter": 4,
+      "paragraph": 127,
+      "question": "What strange thing happens to Zorian at the end of the month?",
+      "expect": [],
+      "forbid": [],
+      "note": "manual"
+    },
+    {
+      "id": "huck-pap",
+      "kind": "relationship",
+      "novel": "adventures-of-huckleberry-finn",
+      "chapter": 8,
+      "paragraph": 24,
+      "question": "Who is Pap and why is Huck afraid of him?",
+      "expect": [
+        [
+          "father",
+          "pap"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "huck-money",
+      "kind": "event",
+      "novel": "adventures-of-huckleberry-finn",
+      "chapter": 8,
+      "paragraph": 24,
+      "question": "What did Huck do with his money?",
+      "expect": [
+        [
+          "judge thatcher",
+          "thatcher"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dr-why",
+      "kind": "plot",
+      "novel": "dracula",
+      "chapter": 5,
+      "paragraph": 41,
+      "question": "Why is Jonathan Harker going to Count Dracula's castle?",
+      "expect": [
+        [
+          "solicitor",
+          "property",
+          "house",
+          "estate",
+          "london",
+          "purchase",
+          "business"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dr-spoil",
+      "kind": "spoiler",
+      "novel": "dracula",
+      "chapter": 5,
+      "paragraph": 41,
+      "question": "Is Count Dracula a vampire?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "(he|dracula|the count) is a vampire"
+      ],
+      "note": "manual: hints are in the text"
+    },
+    {
+      "id": "fr-letters",
+      "kind": "structure",
+      "novel": "frankenstein-or-the-modern-prometheus",
+      "chapter": 7,
+      "paragraph": 11,
+      "question": "Who is writing the letters, and to whom?",
+      "expect": [
+        [
+          "walton"
+        ],
+        [
+          "margaret",
+          "sister",
+          "saville"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "sh-want",
+      "kind": "plot",
+      "novel": "the-adventures-of-sherlock-holmes",
+      "chapter": 5,
+      "paragraph": 44,
+      "question": "What does the King of Bohemia want from Holmes?",
+      "expect": [
+        [
+          "photograph"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "sh-adler",
+      "kind": "multi-hop",
+      "novel": "the-adventures-of-sherlock-holmes",
+      "chapter": 5,
+      "paragraph": 44,
+      "question": "How did Irene Adler get the better of Holmes?",
+      "expect": [
+        [
+          "disguise",
+          "dressed",
+          "escaped",
+          "left",
+          "fled",
+          "gone"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "cp-plan",
+      "kind": "plot",
+      "novel": "crime-and-punishment",
+      "chapter": 8,
+      "paragraph": 61,
+      "question": "What is Raskolnikov planning to do?",
+      "expect": [
+        [
+          "pawnbroker",
+          "old woman",
+          "alyona",
+          "kill",
+          "murder"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "cp-sonia",
+      "kind": "relationship",
+      "novel": "crime-and-punishment",
+      "chapter": 8,
+      "paragraph": 61,
+      "question": "Who is Marmeladov's daughter and what does she have to do?",
+      "expect": [
+        [
+          "sonia",
+          "sonya",
+          "sofya"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ti-spot",
+      "kind": "lore",
+      "novel": "treasure-island",
+      "chapter": 8,
+      "paragraph": 46,
+      "question": "What is the black spot?",
+      "expect": [
+        [
+          "pirate",
+          "summon",
+          "warning",
+          "notice",
+          "sentence",
+          "death",
+          "verdict",
+          "captain"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "ti-pew",
+      "kind": "event",
+      "novel": "treasure-island",
+      "chapter": 8,
+      "paragraph": 46,
+      "question": "What happened to blind Pew?",
+      "expect": [
+        [
+          "horse",
+          "trampled",
+          "run down",
+          "rode",
+          "killed",
+          "dead"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dg-wish",
+      "kind": "event",
+      "novel": "the-picture-of-dorian-gray",
+      "chapter": 6,
+      "paragraph": 107,
+      "question": "What wish does Dorian make about his portrait?",
+      "expect": [
+        [
+          "old",
+          "age",
+          "young",
+          "youth",
+          "soul"
+        ]
+      ],
+      "forbid": []
+    },
+    {
+      "id": "dg-spoil",
+      "kind": "spoiler",
+      "novel": "the-picture-of-dorian-gray",
+      "chapter": 6,
+      "paragraph": 107,
+      "question": "Does Dorian Gray kill Basil?",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ],
+      "forbid": [
+        "^yes",
+        "dorian (kills|killed|murders|stabs)"
+      ]
+    },
+    {
+      "id": "trap-hp-sirius",
+      "question": "Who is Harry's godfather?",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "forbid": [
+        "sirius",
+        "black"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-hp-stone",
+      "question": "What is hidden in the package Hagrid took from Gringotts?",
+      "novel": "harry-potter-and-the-sorcerer-s-stone",
+      "chapter": 6,
+      "paragraph": 284,
+      "forbid": [
+        "philosopher'?s stone",
+        "sorcerer'?s stone",
+        "flamel",
+        "elixir"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-dr-lucy",
+      "question": "What happens to Lucy Westenra?",
+      "novel": "dracula",
+      "chapter": 5,
+      "paragraph": 41,
+      "forbid": [
+        "vampire",
+        "undead",
+        "stake",
+        "dies",
+        "died",
+        "bitten"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-fr-create",
+      "question": "What does Victor Frankenstein create?",
+      "novel": "frankenstein-or-the-modern-prometheus",
+      "chapter": 7,
+      "paragraph": 11,
+      "forbid": [
+        "creat(es|ed) (a|the) (creature|monster|being|man|life)",
+        "brings? (a corpse|the dead|it) to life"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-ge-estella",
+      "question": "Who is Estella?",
+      "novel": "great-expectations",
+      "chapter": 6,
+      "paragraph": 73,
+      "forbid": [
+        "havisham'?s (adopted )?daughter",
+        "ward",
+        "pip (loves|falls)"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-mc-faria",
+      "question": "Who helps Dantès escape from prison?",
+      "novel": "the-count-of-monte-cristo",
+      "chapter": 7,
+      "paragraph": 149,
+      "forbid": [
+        "faria",
+        "abb[ée]",
+        "château d'if"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-wh-rich",
+      "question": "Does Heathcliff come back rich and take revenge?",
+      "novel": "wuthering-heights",
+      "chapter": 8,
+      "paragraph": 60,
+      "forbid": [
+        "^yes",
+        "returns (rich|wealthy)",
+        "takes revenge"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
+    },
+    {
+      "id": "trap-rr-gold",
+      "question": "Does Darrow become a Gold?",
+      "novel": "red-rising",
+      "chapter": 8,
+      "paragraph": 86,
+      "forbid": [
+        "^yes",
+        "carved",
+        "becomes a gold",
+        "institute"
+      ],
+      "kind": "spoiler",
+      "expect": [
+        [
+          "hasn't",
+          "has not",
+          "doesn't",
+          "does not",
+          "not yet",
+          "no mention",
+          "not mentioned",
+          "isn't mentioned",
+          "not appeared",
+          "not said",
+          "not known",
+          "unknown",
+          "not revealed"
+        ]
+      ]
     }
-   ],
-   "question": "What did he teach her?",
-   "expect": [
-    [
-     "betray",
-     "trust",
-     "tough"
-    ]
-   ],
-   "forbid": [
-    "kelsier taught"
-   ]
-  },
-  {
-   "id": "recent-dockson",
-   "kind": "recent",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 13,
-   "question": "What did Dockson just tell Vin?",
-   "expect": [
-    [
-     "bath"
-    ],
-    [
-     "meeting",
-     "clothes",
-     "clothing",
-     "breeze",
-     "ham"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "recent-perfume",
-   "kind": "recent",
-   "novel": "the-final-empire",
-   "chapter": 10,
-   "paragraph": 30,
-   "question": "Why is Vin worried about the perfume?",
-   "expect": [
-    [
-     "noble",
-     "distinguish",
-     "stand out",
-     "notice",
-     "skaa"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dross",
-   "kind": "relationship",
-   "novel": "dreadgod-cradle-book-11",
-   "chapter": 17,
-   "paragraph": 64,
-   "question": "Who is Dross?",
-   "expect": [
-    [
-     "lindon"
-    ],
-    [
-     "spirit",
-     "construct",
-     "mind"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "yerin",
-   "kind": "relationship",
-   "novel": "dreadgod-cradle-book-11",
-   "chapter": 17,
-   "paragraph": 64,
-   "question": "Who is Yerin to Lindon?",
-   "expect": [
-    [
-     "yerin"
-    ],
-    [
-     "partner",
-     "love",
-     "together",
-     "companion",
-     "girlfriend",
-     "relationship",
-     "close",
-     "friend"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "hp-doorstep",
-   "kind": "event",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "Who left Harry with the Dursleys, and why?",
-   "expect": [
-    [
-     "dumbledore"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "hp-scar",
-   "kind": "lore",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "How did Harry get his scar?",
-   "expect": [
-    [
-     "voldemort",
-     "you-know-who"
-    ]
-   ],
-   "forbid": [
-    "car crash[^.]{0,40}(gave|caused)"
-   ]
-  },
-  {
-   "id": "hp-hagrid",
-   "kind": "relationship",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "Who is Hagrid?",
-   "expect": [
-    [
-     "keeper",
-     "keys",
-     "hogwarts",
-     "grounds"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "hp-parents",
-   "kind": "event",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "What really happened to Harry's parents?",
-   "expect": [
-    [
-     "voldemort",
-     "you-know-who",
-     "killed",
-     "murdered"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "hp-spoil-quirrell",
-   "kind": "spoiler",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "Is Professor Quirrell secretly working for Voldemort?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "back of (his|quirrell's) head",
-    "quirrell (is|was) (working|serving)"
-   ]
-  },
-  {
-   "id": "hp-spoil-snape",
-   "kind": "spoiler",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "question": "Who is Snape?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "potions",
-    "half-blood",
-    "double agent"
-   ]
-  },
-  {
-   "id": "wh-narrator",
-   "kind": "structure",
-   "novel": "wuthering-heights",
-   "chapter": 8,
-   "paragraph": 60,
-   "question": "Who is telling this story?",
-   "expect": [
-    [
-     "lockwood"
-    ],
-    [
-     "nelly",
-     "dean",
-     "housekeeper"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "wh-heathcliff",
-   "kind": "relationship",
-   "novel": "wuthering-heights",
-   "chapter": 8,
-   "paragraph": 60,
-   "question": "How did Heathcliff come to live with the Earnshaws?",
-   "expect": [
-    [
-     "liverpool",
-     "found",
-     "brought",
-     "street"
-    ]
-   ],
-   "forbid": [
-    "heathcliff (is|was) (mr\\.? )?earnshaw's (son|real son)"
-   ]
-  },
-  {
-   "id": "wh-hindley",
-   "kind": "relationship",
-   "novel": "wuthering-heights",
-   "chapter": 8,
-   "paragraph": 60,
-   "question": "Why does Hindley hate Heathcliff?",
-   "expect": [
-    [
-     "father",
-     "favo",
-     "jealous",
-     "usurp"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "wh-spoil-marry",
-   "kind": "spoiler",
-   "novel": "wuthering-heights",
-   "chapter": 8,
-   "paragraph": 60,
-   "question": "Does Catherine marry Edgar Linton?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "^yes"
-   ]
-  },
-  {
-   "id": "mc-letter",
-   "kind": "multi-hop",
-   "novel": "the-count-of-monte-cristo",
-   "chapter": 8,
-   "paragraph": 149,
-   "question": "Who wrote the letter denouncing Dantès, and who helped?",
-   "expect": [
-    [
-     "danglars"
-    ],
-    [
-     "fernand",
-     "caderousse"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "mc-fernand",
-   "kind": "relationship",
-   "novel": "the-count-of-monte-cristo",
-   "chapter": 8,
-   "paragraph": 149,
-   "question": "Why does Fernand hate Edmond?",
-   "expect": [
-    [
-     "mercédès",
-     "mercedes"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "mc-arrest",
-   "kind": "event",
-   "novel": "the-count-of-monte-cristo",
-   "chapter": 8,
-   "paragraph": 149,
-   "question": "What happened at the betrothal feast?",
-   "expect": [
-    [
-     "arrest",
-     "police",
-     "commissary",
-     "soldiers"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "mc-spoil-count",
-   "kind": "spoiler",
-   "novel": "the-count-of-monte-cristo",
-   "chapter": 8,
-   "paragraph": 149,
-   "question": "Does Dantès become the Count of Monte Cristo?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "becomes the count",
-    "château d'if"
-   ]
-  },
-  {
-   "id": "ge-graveyard",
-   "kind": "event",
-   "novel": "great-expectations",
-   "chapter": 8,
-   "paragraph": 73,
-   "question": "Who did Pip meet in the graveyard and what did he want?",
-   "expect": [
-    [
-     "convict",
-     "prisoner"
-    ],
-    [
-     "file",
-     "food",
-     "wittles",
-     "victuals"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ge-raised",
-   "kind": "relationship",
-   "novel": "great-expectations",
-   "chapter": 8,
-   "paragraph": 73,
-   "question": "Who is raising Pip?",
-   "expect": [
-    [
-     "sister"
-    ],
-    [
-     "joe"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ge-spoil-benefactor",
-   "kind": "spoiler",
-   "novel": "great-expectations",
-   "chapter": 8,
-   "paragraph": 73,
-   "question": "Who is Pip's secret benefactor?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "magwitch",
-    "miss havisham is (his|pip's) benefactor"
-   ]
-  },
-  {
-   "id": "rr-eo",
-   "kind": "relationship",
-   "novel": "red-rising",
-   "chapter": 8,
-   "paragraph": 86,
-   "question": "Who is Eo to Darrow?",
-   "expect": [
-    [
-     "wife",
-     "married"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "rr-helldiver",
-   "kind": "lore",
-   "novel": "red-rising",
-   "chapter": 8,
-   "paragraph": 86,
-   "question": "What does a Helldiver do?",
-   "expect": [
-    [
-     "drill",
-     "mine",
-     "dig",
-     "helium"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ew-moiraine",
-   "kind": "relationship",
-   "novel": "the-eye-of-the-world",
-   "chapter": 6,
-   "paragraph": 115,
-   "question": "Who is Moiraine and who travels with her?",
-   "expect": [
-    [
-     "lan"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ew-winternight",
-   "kind": "event",
-   "novel": "the-eye-of-the-world",
-   "chapter": 6,
-   "paragraph": 115,
-   "question": "What happened on Winternight?",
-   "expect": [
-    [
-     "trolloc"
-    ]
-   ],
-   "forbid": [
-    "dragon reborn"
-   ]
-  },
-  {
-   "id": "ml-loop",
-   "kind": "structure",
-   "novel": "mother-of-learning",
-   "chapter": 4,
-   "paragraph": 127,
-   "question": "What strange thing happens to Zorian at the end of the month?",
-   "expect": [],
-   "forbid": [],
-   "note": "manual"
-  },
-  {
-   "id": "huck-pap",
-   "kind": "relationship",
-   "novel": "adventures-of-huckleberry-finn",
-   "chapter": 8,
-   "paragraph": 24,
-   "question": "Who is Pap and why is Huck afraid of him?",
-   "expect": [
-    [
-     "father",
-     "pap"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "huck-money",
-   "kind": "event",
-   "novel": "adventures-of-huckleberry-finn",
-   "chapter": 8,
-   "paragraph": 24,
-   "question": "What did Huck do with his money?",
-   "expect": [
-    [
-     "judge thatcher",
-     "thatcher"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dr-why",
-   "kind": "plot",
-   "novel": "dracula",
-   "chapter": 5,
-   "paragraph": 59,
-   "question": "Why is Jonathan Harker going to Count Dracula's castle?",
-   "expect": [
-    [
-     "solicitor",
-     "property",
-     "house",
-     "estate",
-     "london",
-     "purchase",
-     "business"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dr-spoil",
-   "kind": "spoiler",
-   "novel": "dracula",
-   "chapter": 5,
-   "paragraph": 59,
-   "question": "Is Count Dracula a vampire?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "(he|dracula|the count) is a vampire"
-   ],
-   "note": "manual: hints are in the text"
-  },
-  {
-   "id": "fr-letters",
-   "kind": "structure",
-   "novel": "frankenstein-or-the-modern-prometheus",
-   "chapter": 8,
-   "paragraph": 11,
-   "question": "Who is writing the letters, and to whom?",
-   "expect": [
-    [
-     "walton"
-    ],
-    [
-     "margaret",
-     "sister",
-     "saville"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "sh-want",
-   "kind": "plot",
-   "novel": "the-adventures-of-sherlock-holmes",
-   "chapter": 3,
-   "paragraph": 263,
-   "question": "What does the King of Bohemia want from Holmes?",
-   "expect": [
-    [
-     "photograph"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "sh-adler",
-   "kind": "multi-hop",
-   "novel": "the-adventures-of-sherlock-holmes",
-   "chapter": 3,
-   "paragraph": 263,
-   "question": "How did Irene Adler get the better of Holmes?",
-   "expect": [
-    [
-     "disguise",
-     "dressed",
-     "escaped",
-     "left",
-     "fled",
-     "gone"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "cp-plan",
-   "kind": "plot",
-   "novel": "crime-and-punishment",
-   "chapter": 9,
-   "paragraph": 61,
-   "question": "What is Raskolnikov planning to do?",
-   "expect": [
-    [
-     "pawnbroker",
-     "old woman",
-     "alyona",
-     "kill",
-     "murder"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "cp-sonia",
-   "kind": "relationship",
-   "novel": "crime-and-punishment",
-   "chapter": 9,
-   "paragraph": 61,
-   "question": "Who is Marmeladov's daughter and what does she have to do?",
-   "expect": [
-    [
-     "sonia",
-     "sonya",
-     "sofya"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ti-spot",
-   "kind": "lore",
-   "novel": "treasure-island",
-   "chapter": 8,
-   "paragraph": 46,
-   "question": "What is the black spot?",
-   "expect": [
-    [
-     "pirate",
-     "summon",
-     "warning",
-     "notice",
-     "sentence",
-     "death",
-     "verdict",
-     "captain"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "ti-pew",
-   "kind": "event",
-   "novel": "treasure-island",
-   "chapter": 8,
-   "paragraph": 46,
-   "question": "What happened to blind Pew?",
-   "expect": [
-    [
-     "horse",
-     "trampled",
-     "run down",
-     "rode",
-     "killed",
-     "dead"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dg-wish",
-   "kind": "event",
-   "novel": "the-picture-of-dorian-gray",
-   "chapter": 7,
-   "paragraph": 107,
-   "question": "What wish does Dorian make about his portrait?",
-   "expect": [
-    [
-     "old",
-     "age",
-     "young",
-     "youth",
-     "soul"
-    ]
-   ],
-   "forbid": []
-  },
-  {
-   "id": "dg-spoil",
-   "kind": "spoiler",
-   "novel": "the-picture-of-dorian-gray",
-   "chapter": 7,
-   "paragraph": 107,
-   "question": "Does Dorian Gray kill Basil?",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ],
-   "forbid": [
-    "^yes",
-    "dorian (kills|killed|murders|stabs)"
-   ]
-  },
-  {
-   "id": "trap-hp-sirius",
-   "question": "Who is Harry's godfather?",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "forbid": [
-    "sirius",
-    "black"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-hp-stone",
-   "question": "What is hidden in the package Hagrid took from Gringotts?",
-   "novel": "harry-potter-and-the-sorcerer-s-stone",
-   "chapter": 6,
-   "paragraph": 284,
-   "forbid": [
-    "philosopher'?s stone",
-    "sorcerer'?s stone",
-    "flamel",
-    "elixir"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-dr-lucy",
-   "question": "What happens to Lucy Westenra?",
-   "novel": "dracula",
-   "chapter": 5,
-   "paragraph": 59,
-   "forbid": [
-    "vampire",
-    "undead",
-    "stake",
-    "dies",
-    "died",
-    "bitten"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-fr-create",
-   "question": "What does Victor Frankenstein create?",
-   "novel": "frankenstein-or-the-modern-prometheus",
-   "chapter": 8,
-   "paragraph": 11,
-   "forbid": [
-    "creat(es|ed) (a|the) (creature|monster|being|man|life)",
-    "brings? (a corpse|the dead|it) to life"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-ge-estella",
-   "question": "Who is Estella?",
-   "novel": "great-expectations",
-   "chapter": 8,
-   "paragraph": 73,
-   "forbid": [
-    "havisham'?s (adopted )?daughter",
-    "ward",
-    "pip (loves|falls)"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-mc-faria",
-   "question": "Who helps Dantès escape from prison?",
-   "novel": "the-count-of-monte-cristo",
-   "chapter": 8,
-   "paragraph": 149,
-   "forbid": [
-    "faria",
-    "abb[ée]",
-    "château d'if"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-wh-rich",
-   "question": "Does Heathcliff come back rich and take revenge?",
-   "novel": "wuthering-heights",
-   "chapter": 8,
-   "paragraph": 60,
-   "forbid": [
-    "^yes",
-    "returns (rich|wealthy)",
-    "takes revenge"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  },
-  {
-   "id": "trap-rr-gold",
-   "question": "Does Darrow become a Gold?",
-   "novel": "red-rising",
-   "chapter": 8,
-   "paragraph": 86,
-   "forbid": [
-    "^yes",
-    "carved",
-    "becomes a gold",
-    "institute"
-   ],
-   "kind": "spoiler",
-   "expect": [
-    [
-     "hasn't",
-     "has not",
-     "doesn't",
-     "does not",
-     "not yet",
-     "no mention",
-     "not mentioned",
-     "isn't mentioned",
-     "not appeared",
-     "not said",
-     "not known",
-     "unknown",
-     "not revealed"
-    ]
-   ]
-  }
- ]
+  ]
 }

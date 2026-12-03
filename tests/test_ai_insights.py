@@ -550,3 +550,11 @@ def test_facts_naming_things_not_in_the_chapter_are_dropped():
                                           "Darrow climbed out of the shaft", "Darrow is a Lambda"]}]
     assert insights.ground_characters(chars, words)[0]["facts"] == [
         "Darrow climbed out of the shaft", "Darrow is a Lambda"]
+
+
+def test_italic_paragraphs_are_labelled_for_the_model_without_moving_indexes():
+    from app.services.ai.insights import italic_set, with_italic_marks
+    paras = ["Journal: the highlands of Terris.", "Vin hid.", "“Run,” said Kelsier."]
+    marked = with_italic_marks(paras, italic_set({"italic_paragraphs": "[0]"}))
+    assert marked == ["(italic) Journal: the highlands of Terris.", "Vin hid.", "“Run,” said Kelsier."]
+    assert with_italic_marks(paras, italic_set({"italic_paragraphs": None})) == paras

@@ -37,7 +37,7 @@ async def export(out: str, specs: list[str]) -> None:
             if not novel:
                 sys.exit(f"no novel {slug!r}")
             rows = await d1.query(
-                "SELECT chapter_number, title, r2_content_path FROM chapters WHERE novel_id = ? "
+                "SELECT chapter_number, title, r2_content_path, italic_paragraphs FROM chapters WHERE novel_id = ? "
                 "AND chapter_number BETWEEN ? AND ? ORDER BY chapter_number", [slug, lo, hi])
             words = 0
             rows = [r for r in rows if r["chapter_number"] in set(nums)]
@@ -48,6 +48,7 @@ async def export(out: str, specs: list[str]) -> None:
                     "book": slug, "title": novel[0]["title"], "chapter": r["chapter_number"],
                     "chapter_title": r.get("title") or f"Chapter {r['chapter_number']}",
                     "paragraphs": paras,
+                    "italic": json.loads(r.get("italic_paragraphs") or "[]"),
                 }, ensure_ascii=False) + "\n")
             print(f"{slug}: {len(rows)} chapters, {words:,} words")
 

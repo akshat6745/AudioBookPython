@@ -79,7 +79,7 @@ async def main() -> int:
     failed = 0
     for r in picked:
         t = time.time()
-        paras = r["paragraphs"]
+        paras = insights.with_italic_marks(r["paragraphs"], r.get("italic"))
         sections = insights.split_sections(paras)
         parts = insights.split_parts(["\n\n".join(paras[x:y + 1]) for x, y in sections],
                                      insights.PART_CHARS)

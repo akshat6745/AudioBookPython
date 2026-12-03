@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from app.services.ai import budget
-from app.services.ai.insights import merge_characters
+from app.services.ai.insights import ITALIC_LABEL, italic_set, mark_italic, merge_characters  # noqa: F401
 from app.services.ai.provider import ChatProvider
 
 # Only the most recent chapters are indexed for search; older ones are still
@@ -402,22 +402,6 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
         words += len(paragraphs[start].split())
     return start, [mark_italic(paragraphs[i], i in italic)
                    for i in range(start, end) if paragraphs[i].strip()]
-
-
-ITALIC_LABEL = "(italic)"
-
-
-def italic_set(row: dict) -> set[int]:
-    """Paragraph indexes the parser found wholly italic in the book (NULL for
-    chapters stored before it recorded them)."""
-    try:
-        return {i for i in json.loads(row.get("italic_paragraphs") or "[]") if isinstance(i, int)}
-    except (TypeError, ValueError):
-        return set()
-
-
-def mark_italic(text: str, italic: bool) -> str:
-    return f"{ITALIC_LABEL} {text}" if italic else text
 
 
 def chapter_label(number: int, title: str | None) -> str:

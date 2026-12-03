@@ -213,6 +213,9 @@ async def run_book(ins, rt, chapters, sink, skipped):
         rec = {"book": c["book"], "chapter": c["chapter"], "chapter_title": c["chapter_title"],
                "prompt_version": getattr(ins, "PROMPT_VERSION", None)}
         try:
+            # Wholly italic paragraphs labelled, as process_chapter does.
+            mark = getattr(ins, "with_italic_marks", lambda p, _i: p)
+            c["paragraphs"] = mark(c["paragraphs"], c.get("italic"))
             story = await ins.analyse_story(rt, c["paragraphs"], cast)
         except Exception as e:  # keep going; failures are part of the score
             rec.update(ok=False, error=f"{type(e).__name__}: {e}"[:300],
