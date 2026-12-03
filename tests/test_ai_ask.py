@@ -311,3 +311,18 @@ def test_possessive_names_match_the_character():
     assert ask_service.keywords("Who is Kelsier's brother?") == ["kelsier", "brother"]
     cast = [{"name": "Kelsier", "aliases": []}, {"name": "Vin", "aliases": []}]
     assert [c["name"] for c in ask_service.named_in("Who is Kelsier’s brother?", cast)] == ["Kelsier"]
+
+
+def test_italic_paragraphs_are_labelled(env, monkeypatch):
+    """The Terris journal excerpts: wholly italic paragraphs reach the model
+    marked (italic), in passages and in what was just heard."""
+    d1, chat = env
+    d1.db.execute("UPDATE chapters SET italic_paragraphs = '[1]' WHERE chapter_number IN (2, 3)")
+    d1.db.commit()
+    _at(d1, 3, 1)
+    _ask("What did Mara hide in her boot?")
+    sent = _sent(chat)
+    assert "(italic) She hid the letter in her boot." in sent       # passage, chapter 2
+    assert "(italic) It named her sister as the thief." in sent     # just heard, chapter 3
+    assert "Mara opened the letter." in sent and "(italic) Mara opened" not in sent
+    assert "Lines marked (italic)" in chat.calls[-1]["system"]

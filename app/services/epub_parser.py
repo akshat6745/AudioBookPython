@@ -4,6 +4,7 @@ from bs4 import BeautifulSoup, Tag, NavigableString, Comment
 import re
 import os
 from typing import List, Dict, Tuple, Optional
+import threading
 import uuid
 from app.models.schemas import Chapter, Novel
 
@@ -27,6 +28,9 @@ def parse_epub_content(epub_content: bytes) -> Tuple[Novel, List[Dict], List[Dic
     title = book.get_metadata('DC', 'title')[0][0] if book.get_metadata('DC', 'title') else "Unknown Title"
     author = book.get_metadata('DC', 'creator')[0][0] if book.get_metadata('DC', 'creator') else "Unknown Author"
     
+    # CSS classes that italicise text, for marking wholly italic paragraphs
+    _STYLE.italic, _STYLE.normal = _font_style_classes(book)
+
     # Extract chapters using the table of contents
     firestore_chapters = extract_chapters_from_toc(book)
     firestore_chapters = _guard_coverage(book, firestore_chapters)
@@ -395,23 +399,110 @@ def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
 
     return extract_content_from_elements(children)
 
+class Para(str):
+    """A paragraph's text, plus whether all of its letters are italic in the
+    book (epigraphs, letters, journal excerpts, long thoughts). Behaves as a
+    plain str everywhere else."""
+    italic = False
+
+
+def _para(text: str, italic: bool) -> "Para":
+    p = Para(text)
+    p.italic = italic
+    return p
+
+
+_ITALIC_TAGS = {'em', 'i', 'cite', 'dfn', 'var'}
+_STYLE = threading.local()   # italic/normal CSS classes of the book being parsed
+
+
+def _font_style_classes(book) -> Tuple[set, set]:
+    """CSS classes whose rules set font-style italic (or back to normal)."""
+    italic, normal = set(), set()
+    for item in book.get_items_of_type(ebooklib.ITEM_STYLE):
+        try:
+            css = item.get_content().decode('utf-8', 'ignore')
+        except Exception:
+            continue
+        css = re.sub(r'/\*.*?\*/', '', css, flags=re.S)
+        for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', css):
+            m = re.search(r'font-style\s*:\s*(\w+)', body)
+            if not m:
+                continue
+            target = italic if m.group(1).lower() in ('italic', 'oblique') else normal
+            for sel in selectors.split(','):
+                last = sel.strip().split()[-1] if sel.strip() else ''
+                cm = re.fullmatch(r'[a-zA-Z0-9]*\.([\w-]+)', last)
+                if cm:
+                    target.add(cm.group(1))
+    return italic - normal, normal
+
+
+def _declared_style(tag) -> Optional[bool]:
+    """True/False when this tag itself makes its text italic/upright."""
+    style = (tag.get('style') or '') if hasattr(tag, 'get') else ''
+    m = re.search(r'font-style\s*:\s*(\w+)', style)
+    if m:
+        return m.group(1).lower() in ('italic', 'oblique')
+    classes = set(tag.get('class') or []) if hasattr(tag, 'get') else set()
+    if classes & getattr(_STYLE, 'normal', set()):
+        return False
+    if tag.name in _ITALIC_TAGS or classes & getattr(_STYLE, 'italic', set()):
+        return True
+    return None
+
+
+def _is_italic(node) -> bool:
+    for parent in node.parents:
+        if parent.name in ('body', '[document]'):
+            break
+        declared = _declared_style(parent)
+        if declared is not None:
+            return declared
+    return False
+
+
+def _letters(node) -> Tuple[int, int]:
+    """(letters, italic letters) under a text node or tag."""
+    strings = [node] if isinstance(node, NavigableString) else [
+        s for s in node.descendants
+        if isinstance(s, NavigableString) and not isinstance(s, Comment)]
+    total = ital = 0
+    for s in strings:
+        n = sum(ch.isalnum() for ch in s)
+        if n:
+            total += n
+            ital += n if _is_italic(s) else 0
+    return total, ital
+
+
 def extract_content_from_elements(elements) -> List[str]:
-    """Extract formatted content from a list of elements/tags."""
+    """Extract formatted content from a list of elements/tags. Paragraphs are
+    `Para` strings that record whether they are wholly italic."""
     content = []
-    
+
     # Block tags that should trigger a new paragraph
     BLOCK_TAGS = {'p', 'div', 'section', 'article', 'aside', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li'}
 
     def process_element(element):
         local_content = []
         current_buffer = []
+        counts = [0, 0]   # letters, italic letters in the buffer
 
         def flush_buffer():
             if current_buffer:
                 text = "".join(current_buffer).strip()
                 if text:
-                    local_content.append(re.sub(r'\s+', ' ', text))
+                    local_content.append(_para(re.sub(r'\s+', ' ', text),
+                                               counts[0] > 0 and counts[1] == counts[0]))
                 current_buffer.clear()
+            counts[0] = counts[1] = 0
+
+        def add(node, text):
+            current_buffer.append(text)
+            total, ital = _letters(node)
+            counts[0] += total
+            counts[1] += ital
 
         # Handle direct children if it's a tag
         if hasattr(element, 'children'):
@@ -421,7 +512,7 @@ def extract_content_from_elements(elements) -> List[str]:
                 if isinstance(child, NavigableString):
                     text = str(child).strip('\n\r')
                     if text:
-                        current_buffer.append(text)
+                        add(child, text)
                 elif isinstance(child, Tag):
                     if child.name == 'br':
                         flush_buffer()
@@ -430,8 +521,8 @@ def extract_content_from_elements(elements) -> List[str]:
                         local_content.extend(process_element(child))
                     else:
                         # Inline element (em, strong, span, etc.)
-                        current_buffer.append(child.get_text())
-            
+                        add(child, child.get_text())
+
             flush_buffer()
         return local_content
 
@@ -441,10 +532,10 @@ def extract_content_from_elements(elements) -> List[str]:
         elif isinstance(element, NavigableString):
             text = str(element).strip()
             if text:
-                content.append(re.sub(r'\s+', ' ', text))
+                total, ital = _letters(element)
+                content.append(_para(re.sub(r'\s+', ' ', text), total > 0 and ital == total))
 
     return content
-
 
 def extract_cover_image(book) -> Optional[bytes]:
     """

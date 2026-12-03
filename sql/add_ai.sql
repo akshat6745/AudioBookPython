@@ -81,3 +81,16 @@ CREATE TABLE IF NOT EXISTS chunk_done (
     kind            TEXT NOT NULL,
     PRIMARY KEY (novel_id, chapter_number, kind)
 );
+
+-- Ask the book: the analysis's section summaries as searchable notes (one row
+-- per section, with the paragraph range it covers), embedded lazily.
+CREATE TABLE IF NOT EXISTS note_vec (
+    novel_id        TEXT NOT NULL,
+    chapter_number  INTEGER NOT NULL,
+    start_index     INTEGER NOT NULL,
+    end_index       INTEGER NOT NULL,
+    model           TEXT NOT NULL,
+    text            TEXT NOT NULL,
+    vec             BLOB NOT NULL,
+    PRIMARY KEY (novel_id, chapter_number, start_index, model)
+);

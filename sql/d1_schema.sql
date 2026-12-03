@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS chapters (
     r2_audio_path   TEXT,                       -- "audio/shadow_slave/chapter_1.mp3"
     word_count      INTEGER,
     file_size_bytes INTEGER,
+    italic_paragraphs TEXT,                     -- JSON list of wholly italic paragraph indexes (sql/add_italic.sql)
     created_at      TEXT DEFAULT (datetime('now')),
     updated_at      TEXT DEFAULT (datetime('now')),
     UNIQUE(novel_id, chapter_number)

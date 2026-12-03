@@ -1,3 +1,4 @@
+import json
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from typing import List, Optional
@@ -494,6 +495,13 @@ async def fetch_chapters_with_pages(
         raise HTTPException(status_code=500, detail="Error fetching chapters")
 
 
+def _italic_list(raw) -> list:
+    try:
+        return [i for i in json.loads(raw or "[]") if isinstance(i, int)]
+    except (TypeError, ValueError):
+        return []
+
+
 @router.get("/chapter")
 async def fetch_chapter(
     chapterNumber: int,
@@ -511,7 +519,7 @@ async def fetch_chapter(
         novel_id = await resolve_novel_id(d1, novelName, username=username)
 
         rows = await d1.query(
-            "SELECT chapter_number, title, r2_content_path "
+            "SELECT chapter_number, title, r2_content_path, italic_paragraphs "
             "FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             [novel_id, chapterNumber],
         )
@@ -537,6 +545,8 @@ async def fetch_chapter(
             "chapterNumber": chapterNumber,
             "chapterTitle":  chap_title,
             "content":       paragraphs,
+            # Indexes of wholly italic paragraphs (letters, epigraphs, journals).
+            "italic":        _italic_list(row.get("italic_paragraphs")),
         }
 
     except HTTPException:

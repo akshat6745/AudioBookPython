@@ -388,17 +388,36 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
     happened to Pew?") are answered from here whatever search ranks first.
     Returns (first paragraph index, paragraphs)."""
     rows = await d1.query(
-        "SELECT r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
+        "SELECT r2_content_path, italic_paragraphs FROM chapters "
+        "WHERE novel_id = ? AND chapter_number = ?",
         [novel_id, pos.chapter])
     if not rows or not rows[0].get("r2_content_path"):
         return 0, []
     paragraphs = list(await asyncio.to_thread(read_paragraphs, rows[0]["r2_content_path"]))
+    italic = italic_set(rows[0])
     end = min(len(paragraphs), pos.paragraph + 1)
     start, words = end, 0
     while start > 0 and words < RECENT_WORDS:
         start -= 1
         words += len(paragraphs[start].split())
-    return start, [p for p in paragraphs[start:end] if p.strip()]
+    return start, [mark_italic(paragraphs[i], i in italic)
+                   for i in range(start, end) if paragraphs[i].strip()]
+
+
+ITALIC_LABEL = "(italic)"
+
+
+def italic_set(row: dict) -> set[int]:
+    """Paragraph indexes the parser found wholly italic in the book (NULL for
+    chapters stored before it recorded them)."""
+    try:
+        return {i for i in json.loads(row.get("italic_paragraphs") or "[]") if isinstance(i, int)}
+    except (TypeError, ValueError):
+        return set()
+
+
+def mark_italic(text: str, italic: bool) -> str:
+    return f"{ITALIC_LABEL} {text}" if italic else text
 
 
 def chapter_label(number: int, title: str | None) -> str:
@@ -433,9 +452,10 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
     chapters = sorted({h["chapter_number"] for h in hits})
     marks = ", ".join(["?"] * len(chapters))
     rows = await d1.query(
-        f"SELECT chapter_number, r2_content_path FROM chapters WHERE novel_id = ? "
-        f"AND chapter_number IN ({marks})", [novel_id, *chapters])
+        f"SELECT chapter_number, r2_content_path, italic_paragraphs FROM chapters "
+        f"WHERE novel_id = ? AND chapter_number IN ({marks})", [novel_id, *chapters])
     paths = {r["chapter_number"]: r["r2_content_path"] for r in rows}
+    italics = {r["chapter_number"]: italic_set(r) for r in rows}
     speakers: dict[int, dict] = {}
     for r in await ai_db.query(
             f"SELECT chapter_number, speakers FROM chapter_insights WHERE novel_id = ? "
@@ -467,6 +487,7 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
                 text = paras[i].strip()[:EXCERPT_CHARS]
                 if text:
                     name = who.get(str(i))
+                    text = mark_italic(text, i in italics.get(ch, ()))
                     lines.append(f"({name} says) {text}" if name else text)
             out.append({"chapter_number": ch, "text": "\n".join(lines)})
     return out
@@ -555,6 +576,9 @@ SYSTEM = (
     "Passages can include epigraphs, letters, journal entries or other documents "
     "written by someone else or at another time (often first person, unrelated to the "
     "scene around them): never treat them as what the characters are doing now. "
+    "Lines marked (italic) are printed in italics in the book: usually such a document, "
+    "an epigraph or a character's private thoughts, not events happening in the scene; "
+    "say what they are (\"a journal excerpt says...\") when you use them. "
     "Describe characters only as the character list and passages do. "
     "Answer every part of the question the notes cover, including why, using names. "
     "Say the story hasn't said so yet only when nothing in the notes bears on the "

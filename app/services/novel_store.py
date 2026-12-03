@@ -5,6 +5,7 @@ Shared by the /upload-epub endpoint and scripts/upload_public_domain_novels.py
 """
 
 import asyncio
+import json
 import re
 from typing import Optional
 
@@ -26,6 +27,11 @@ def generate_slug(title: str) -> str:
 
 def calculate_word_count(content: list) -> int:
     return sum(len(p.split()) for p in content)
+
+
+def italic_indexes(paragraphs: list) -> str:
+    """JSON list of the paragraphs the parser marked wholly italic."""
+    return json.dumps([i for i, p in enumerate(paragraphs) if getattr(p, "italic", False)])
 
 
 def cover_r2_key(novel_slug: str) -> str:
@@ -117,9 +123,10 @@ async def store_novel(
     async def upload_chapter(chapter):
         chap_num     = chapter["chapterNumber"]
         chap_title   = chapter.get("chapterTitle", f"Chapter {chap_num}")
-        chap_content = chapter.get("content", [])
+        chap_content = [p for p in chapter.get("content", []) if p.strip()]
         word_count   = calculate_word_count(chap_content)
-        text         = "\n\n".join(p.strip() for p in chap_content if p.strip())
+        text         = "\n\n".join(p.strip() for p in chap_content)
+        italic       = italic_indexes(chap_content)
 
         async with chapter_sem:
             r2_key = await loop.run_in_executor(
@@ -129,10 +136,10 @@ async def store_novel(
                 """
                 INSERT OR REPLACE INTO chapters
                     (id, novel_id, chapter_number, title,
-                     r2_content_path, word_count, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                     r2_content_path, word_count, italic_paragraphs, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
                 """,
-                [f"{slug}_ch_{chap_num}", slug, chap_num, chap_title, r2_key, word_count],
+                [f"{slug}_ch_{chap_num}", slug, chap_num, chap_title, r2_key, word_count, italic],
             )
 
     await asyncio.gather(*(upload_chapter(c) for c in chapters))

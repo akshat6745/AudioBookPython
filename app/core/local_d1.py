@@ -20,6 +20,9 @@ def apply_schema(db: sqlite3.Connection) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(user_progress)")}
     if "paragraph_index" not in cols:  # older schema files lack it
         db.execute("ALTER TABLE user_progress ADD COLUMN paragraph_index INTEGER")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(chapters)")}
+    if "italic_paragraphs" not in cols:  # local files made before italic marking
+        db.execute("ALTER TABLE chapters ADD COLUMN italic_paragraphs TEXT")
     db.executescript((SQL_DIR / "add_ai.sql").read_text())
     cols = {r[1] for r in db.execute("PRAGMA table_info(chapter_insights)")}
     if "sections" not in cols:  # local files made before section summaries
