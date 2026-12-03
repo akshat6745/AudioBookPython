@@ -37,6 +37,9 @@ CANDIDATES = 15  # per ranking, before fusing
 NOTES = 4  # section summaries shown as "relevant notes"
 RRF_K = 60
 MAX_PER_CHAPTER = 2
+# The chapter being heard gets more room: questions are often about it
+# ("What happened to blind Pew?" was answered from the 3rd passage).
+MAX_CURRENT_CHAPTER = 4
 RECENCY = 0.3  # up to +30% score for the current chapter, scaled by position
 EMBED_BATCH = 32
 EMBED_CHARS = 1200
@@ -44,7 +47,7 @@ EMBED_CHARS = 1200
 QUERY_PREFIX = ("Instruct: Given a question about a novel, retrieve passages that "
                 "answer it\nQuery: ")
 EXCERPT_CHARS = 600
-RECENT_PARAGRAPHS = 6
+RECENT_WORDS = 1000
 CAST_IN_PROMPT = 20
 FACTS_PER_CHARACTER = 4
 NAMED_FACTS = 12
@@ -229,7 +232,7 @@ async def _nearest(ai_db, embed, novel_id: str, query: str, pos: Position,
 
 
 def _fuse(rankings: list[tuple[float, list[dict]]], limit: int,
-          current_chapter: int | None = None) -> list[dict]:
+          current_chapter: int | None = None, current_paragraph: int | None = None) -> list[dict]:
     """Weighted reciprocal rank fusion: a passage ranked well by several
     searches wins. Search by meaning gets as much weight as all keyword
     searches together, so several keyword lists can't outvote it."""
@@ -246,11 +249,16 @@ def _fuse(rankings: list[tuple[float, list[dict]]], limit: int,
     if current_chapter:
         for k in score:
             score[k] *= 1.0 + RECENCY * k[0] / current_chapter
+            # Within the chapter being heard, later passages are the current
+            # state of things ("What happened to blind Pew?": he dies late in it).
+            if k[0] == current_chapter and current_paragraph:
+                score[k] *= 1.0 + RECENCY * min(1.0, k[1] / current_paragraph)
     # Spread the evidence: at most MAX_PER_CHAPTER passages from one chapter,
     # or a chapter where a name is everywhere crowds out the one that answers.
     best, per_chapter = [], {}
     for k in sorted(score, key=lambda k: -score[k]):
-        if per_chapter.get(k[0], 0) < MAX_PER_CHAPTER:
+        cap = MAX_CURRENT_CHAPTER if k[0] == current_chapter else MAX_PER_CHAPTER
+        if per_chapter.get(k[0], 0) < cap:
             best.append(k)
             per_chapter[k[0]] = per_chapter.get(k[0], 0) + 1
         if len(best) >= limit:
@@ -298,7 +306,7 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
                 and n["start_index"] <= int(r["start_index"]) <= n["end_index"] for n in notes)]
             if inside:
                 rankings.append((float(max(1, len(keyword_lists))), inside))
-    return _fuse(rankings, RETRIEVE, pos.chapter)
+    return _fuse(rankings, RETRIEVE, pos.chapter, pos.paragraph)
 
 
 def terms_in(question: str) -> list[str]:
@@ -374,16 +382,23 @@ def named_in(question: str, cast: list[dict]) -> list[dict]:
 
 
 async def recent_paragraphs(d1, novel_id: str, pos: Position,
-                            read_paragraphs: Callable[[str], Any]) -> list[str]:
-    """The few paragraphs up to and including the one being heard."""
+                            read_paragraphs: Callable[[str], Any]) -> tuple[int, list[str]]:
+    """The stretch just heard: paragraphs up to and including the one being
+    heard, about RECENT_WORDS words. Questions about the current scene ("what
+    happened to Pew?") are answered from here whatever search ranks first.
+    Returns (first paragraph index, paragraphs)."""
     rows = await d1.query(
         "SELECT r2_content_path FROM chapters WHERE novel_id = ? AND chapter_number = ?",
         [novel_id, pos.chapter])
     if not rows or not rows[0].get("r2_content_path"):
-        return []
+        return 0, []
     paragraphs = list(await asyncio.to_thread(read_paragraphs, rows[0]["r2_content_path"]))
     end = min(len(paragraphs), pos.paragraph + 1)
-    return [p for p in paragraphs[max(0, end - RECENT_PARAGRAPHS):end] if p.strip()]
+    start, words = end, 0
+    while start > 0 and words < RECENT_WORDS:
+        start -= 1
+        words += len(paragraphs[start].split())
+    return start, [p for p in paragraphs[start:end] if p.strip()]
 
 
 def chapter_label(number: int, title: str | None) -> str:
@@ -600,7 +615,7 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
         parts.append("Passages:\n" + "\n\n".join(
             f"[{name(e['chapter_number'])}]\n{e['text']}" for e in excerpts))
     if recent:
-        parts.append("What the listener just heard:\n" + "\n".join(
+        parts.append("What the listener just heard (most recent last):\n" + "\n".join(
             p[:EXCERPT_CHARS] for p in recent))
     parts.append(f"Question: {question}")
     return "\n\n".join(parts)
@@ -645,8 +660,11 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     notes = (await relevant_notes(ai_db, embed, novel_id, search_text, pos)
              if embed is not None else [])
     hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast, notes)
+    recent_start, recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
+    # Passages already inside the stretch just heard would only repeat it.
+    hits = [h for h in hits if not (h["chapter_number"] == pos.chapter
+                                    and int(h["start_index"]) >= recent_start)]
     excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs)
-    recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs)
     labels = await chapter_labels(
         d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
                        *(e["chapter_number"] for e in excerpts),
