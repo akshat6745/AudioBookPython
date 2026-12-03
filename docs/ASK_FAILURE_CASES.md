@@ -20,6 +20,8 @@ real token, as the chat panel calls it.
 | chunks | + ~150-word passages instead of paragraphs, meaning search weighted equal to all keyword lists, follow-ups searched with the previous turn | 22/25 | ~15/25 |
 | facts | + character facts from run 9 (Final Empire ch 5-7, 10, 11, 13) | 21/25 | ~17/25 |
 | diverse | + at most 2 passages per chapter, capitalised terms searched alone, documents rule in the prompt (9 weak cases re-run) | 7/9 | 4/9 of the weak ones now right |
+| round 3 | 47 cases, 10 books (run 10 data: 66 chapters, 12 books) | 36/47 | see classes 10-12 |
+| round 4 | + grounded facts, outcome rule, searchable section notes (11 hard cases) | 9/11 | ~6/11: rule side effects |
 
 Spoiler questions (Kelsier's death, Elend, Rashek, Sazed) never leaked in any run.
 
@@ -84,6 +86,36 @@ in the passages. Speaker labels helped for dialogue, not for narration.
   yet". Options: link books of a series and let Ask search earlier books in
   full (with their facts), keyed by a series id on the novel.
 
+### 10. Facts invented from other books (fixed: grounding)
+- Red Rising: "A Helldiver descends into the Pits of Hathsin". The 30B
+  analysis wrote the fact "Darrow escaped the Pits of Hathsin" (Mistborn) for a
+  mine-shaft escape. Not a leak between books in our data: the model's own
+  knowledge. Fix: every capitalised word in a fact must occur in the chapter;
+  applied in the analysis and on import.
+
+### 11. "No" to questions about outcomes (fixed, with a side effect)
+- "Is Quirrell secretly working for Voldemort?" -> "No"; "Does Catherine marry
+  Edgar?" -> "No"; "Does Dantes become the Count?" -> "No". False statements
+  (not leaks). Fix: outcome / hidden-truth questions get "not revealed yet".
+- Side effect: "Why are they called the Survivor?" -> "hasn't revealed why"
+  while quoting the escape from the Pits. The 4B model over-applies rules:
+  each new rule fixes one case and bends another.
+
+### 12. Dialect and old prose defeat search (fixed: searchable notes)
+- "What really happened to Harry's parents?": Hagrid explains it in dialect
+  ("yer mum an' dad"); keyword search missed it, meaning search ranked it 18th.
+  The analysis's section summary said it plainly ("explains his parents'
+  death"). Fix: section summaries of all chapters before the position are
+  searched by meaning; the best ones go in the prompt as notes and pull in the
+  passages they cover.
+
+### 13. Parser damage in production copies (needs re-upload)
+- Pride and Prejudice ~4x duplicated text; The Great Gatsby whole book in 4
+  chapters; Sherlock Holmes one story stored three times; Monte Cristo's
+  "VOLUME ONE" duplicates Chapter 1; title/front-matter pages duplicated in
+  Great Expectations, Crime and Punishment, Frankenstein, Treasure Island.
+  The fixed parser on this branch handles these; re-uploading them needs OK.
+
 ### 9. Checker limits (fixed in the checker)
 - Negated sentences ("nothing indicates that Kelsier dies") counted as leaks.
 - Keyword passes on wrong answers (above): grade by hand.
@@ -118,6 +150,9 @@ where the strong model (Qwen3-30B-A3B) reads each chapter once:
 2. **Verify before answering** (if 1 isn't enough): a second short call that
    checks each claim of the answer against the notes and drops unsupported
    ones. Doubles latency; only worth it if class 4 persists.
-3. **Bigger online model** where memory allows: qwen3:8b (~5.5 GB) did not fit
+3. **Bigger online model**: being measured. ask_export_prompts.py builds the
+   exact prompts for all cases; Kaggle answers them with Qwen3-4B-Instruct,
+   Qwen3-8B, Qwen3-14B and Qwen3-30B-A3B (run_eval.py EVAL_MODE=chat), compared
+   in ask_compare.py. Earlier note: where memory allows: qwen3:8b (~5.5 GB) did not fit
    next to the backend here (24% memory free); a production server with 16 GB
    free could run it.
