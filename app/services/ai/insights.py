@@ -369,28 +369,109 @@ def ground_characters(characters: list[dict], words: set[str]) -> list[dict]:
             for c in characters]
 
 
+MAX_ALIASES = 8  # per character, after merging
+
+
+def alias_grounded(alias: str, words: set[str]) -> bool:
+    """An alias is kept for a chapter only when all of its name words are in
+    that chapter's text ("Aunt Charity" needs "charity"; "the Phoenix" needs
+    "phoenix"). Stricter than `grounded`, which accepts any one word."""
+    w = _name_words(alias)
+    return bool(w) and w <= words
+
+
+def _contains_name(label: str, name: str) -> bool:
+    """`label` is `name` or holds all of its words ("Aunt Charity" ⊇ "Charity",
+    "Wei Shi Kelsa" ⊇ "Kelsa")."""
+    if label.lower() == name.lower():
+        return True
+    nw = _name_words(name)
+    return bool(nw) and nw <= _name_words(label)
+
+
 def merge_characters(groups: list[list[dict]]) -> list[dict]:
-    """Merge per-part character lists, keyed by name or any alias."""
+    """Merge character lists (parts of a chapter, or chapters), keyed by name.
+
+    Each group is one model output (or the known cast), whose entries are
+    separate characters. Rules, against the alias snowball where one entry
+    absorbed half a book's cast (Dreadgod: Suriel ⊇ Yerin, Malice, Reigan Shen):
+    - Entries join only by name: same name, a name declared as an alias by an
+      entry with the other's canonical name, or the reverse. Never by two
+      aliases in common ("Sage of the Silver Heart"), and never through a
+      chain: aliases an entry inherited by merging are not match keys.
+    - Two names listed as separate characters in one group never merge.
+    - An alias equal to or containing another character's name is dropped, so
+      is one that two characters both claim; at most MAX_ALIASES remain.
+    """
+    distinct: set[frozenset] = set()
+    for group in groups:
+        names = {c["name"].lower() for c in group}
+        distinct |= {frozenset((a, b)) for a in names for b in names if a != b}
+
     merged: list[dict] = []
-    index: dict[str, dict] = {}
+    by_name: dict[str, dict] = {}      # canonical or merged-in name -> entity
+    declared: dict[str, list] = {}     # alias declared by the canonical entry -> entities
+
+    def separate(hit: dict, name: str) -> bool:
+        return any(frozenset((n, name)) in distinct for n in hit["_names"])
+
     for group in groups:
         for c in group:
-            keys = [c["name"].lower()] + [a.lower() for a in c["aliases"]]
-            hit = next((index[k] for k in keys if k in index), None)
+            name = c["name"].strip()
+            key = name.lower()
+            aliases = [a.strip() for a in c.get("aliases", []) if a and a.strip()]
+            hit = by_name.get(key)
             if hit is None:
-                hit = {**c, "aliases": list(c["aliases"]), "facts": list(c.get("facts", []))}
+                owners = [h for h in declared.get(key, []) if not separate(h, key)]
+                if len(owners) == 1:           # a direct alias of one entity
+                    hit = owners[0]
+            if hit is None:                    # this entry declares an existing name
+                found = {id(by_name[a.lower()]): by_name[a.lower()] for a in aliases
+                         if a.lower() in by_name and not separate(by_name[a.lower()], key)}
+                if len(found) == 1:
+                    hit = next(iter(found.values()))
+            if hit is not None and separate(hit, key):
+                hit = None
+            if hit is None:
+                hit = {**c, "name": name, "aliases": [], "facts": [],
+                       "_names": {key}, "_raw": []}
                 merged.append(hit)
-            else:
-                for a in [c["name"]] + c["aliases"]:
-                    if a.lower() != hit["name"].lower() and a not in hit["aliases"]:
-                        hit["aliases"].append(a)
-                hit["role"] = hit["role"] or c["role"]
-                hit["voice_hint"] = hit["voice_hint"] or c["voice_hint"]
-                for f in c.get("facts", []):
-                    if f.lower() not in {x.lower() for x in hit.setdefault("facts", [])}:
-                        hit["facts"].append(f)
-            for k in [hit["name"].lower()] + [a.lower() for a in hit["aliases"]]:
-                index[k] = hit
+            hit["_names"].add(key)
+            by_name.setdefault(key, hit)
+            if key == hit["name"].lower():     # only the canonical entry's aliases are match keys
+                for a in aliases:
+                    lst = declared.setdefault(a.lower(), [])
+                    if hit not in lst:
+                        lst.append(hit)
+            for a in ([name] if key != hit["name"].lower() else []) + aliases:
+                if a.lower() not in {x.lower() for x in hit["_raw"]}:
+                    hit["_raw"].append(a)
+            hit["role"] = hit.get("role") or c.get("role", "")
+            hit["voice_hint"] = hit.get("voice_hint") or c.get("voice_hint", "")
+            for f in c.get("facts", []):
+                if f.lower() not in {x.lower() for x in hit["facts"]}:
+                    hit["facts"].append(f)
+
+    names_of = {id(h): h.pop("_names") for h in merged}
+    # A title two characters both claim ("Sage of the Silver Heart" on Lindon
+    # and Charity) can't tell them apart: neither keeps it.
+    claims: dict[str, int] = {}
+    for h in merged:
+        for a in {x.lower() for x in h["_raw"]} - names_of[id(h)]:
+            claims[a] = claims.get(a, 0) + 1
+    for hit in merged:
+        others = [n for h in merged if h is not hit for n in names_of[id(h)]]
+        keep = []
+        for a in hit["_raw"]:
+            if a.lower() == hit["name"].lower():
+                continue
+            if any(_contains_name(a, n) for n in others) or claims.get(a.lower(), 0) > 1:
+                continue
+            if not _name_words(a):   # "Mother", "the boy": a label, not a name
+                continue
+            keep.append(a)
+        hit["aliases"] = keep[:MAX_ALIASES]
+        del hit["_raw"]
     return merged
 
 
@@ -555,6 +636,10 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
                   if (c["name"].lower() in in_chapter
                       or any(a.lower() in in_chapter for a in c["aliases"]))
                   and any(grounded(n, words) for n in [c["name"], *c["aliases"]])]
+    # This chapter's row keeps only aliases this chapter's text supports, so a
+    # wrong alias from the known cast isn't re-stored chapter after chapter.
+    characters = [{**c, "aliases": [a for a in c["aliases"] if alias_grounded(a, words)]}
+                  for c in characters]
     characters = ground_characters(characters, words)
     moods: list[str] = []
     for s in stories:
