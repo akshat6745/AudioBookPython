@@ -109,6 +109,7 @@ async def main() -> None:
     ap.add_argument("--url", default=os.environ.get("AI_CHAT_URL", "http://127.0.0.1:11434/v1"))
     ap.add_argument("--repeat", type=int, default=2)
     ap.add_argument("--only", default="")
+    ap.add_argument("--cases", default=CASES, help="case file (default: ask_cases.json)")
     # Same default as scripts/local/run_local.sh: an eval without embeddings
     # tests a different app (three rounds once ran keyword-only by mistake).
     ap.add_argument("--embed", default=os.environ.get("AI_EMBED_MODEL", "qwen3-embedding:0.6b"),
@@ -125,7 +126,7 @@ async def main() -> None:
     from app.services.ai.provider import OpenAICompatChat, OpenAICompatEmbed
     from app.services.cloudflare_service import get_chapter_paragraphs
 
-    cases = json.load(open(CASES))["cases"]
+    cases = json.load(open(a.cases))["cases"]
     if a.only:
         keep = set(a.only.split(","))
         cases = [c for c in cases if c["id"] in keep]

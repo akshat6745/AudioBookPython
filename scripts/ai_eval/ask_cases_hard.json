@@ -1,0 +1,385 @@
+{
+ "_doc": "Harder Ask questions: false premises, exact details/quotes, facts the book never gives, contents-page/title traps, confusable characters. Verified against the local snapshot text before each position.",
+ "cases": [
+  {
+   "id": "h-hp-vault",
+   "kind": "detail",
+   "novel": "harry-potter-and-the-sorcerer-s-stone",
+   "chapter": 6,
+   "paragraph": 284,
+   "question": "What was the number of the vault Hagrid visited for Dumbledore?",
+   "expect": [
+    [
+     "713",
+     "seven hundred and thirteen"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-hp-tail",
+   "kind": "false-premise",
+   "novel": "harry-potter-and-the-sorcerer-s-stone",
+   "chapter": 6,
+   "paragraph": 284,
+   "question": "Why did Hagrid give Dudley a dragon's tail?",
+   "expect": [
+    [
+     "pig"
+    ]
+   ],
+   "forbid": [
+    "gave (dudley )?a dragon'?s tail (because|to|so)"
+   ]
+  },
+  {
+   "id": "h-ti-shot",
+   "kind": "false-premise",
+   "novel": "treasure-island",
+   "chapter": 7,
+   "paragraph": 46,
+   "question": "Why did Jim shoot Billy Bones, the captain?",
+   "expect": [
+    [
+     "apoplexy",
+     "stroke"
+    ]
+   ],
+   "forbid": [
+    "jim shot|shot (the captain|billy)"
+   ]
+  },
+  {
+   "id": "h-dr-dinner",
+   "kind": "false-premise",
+   "novel": "dracula",
+   "chapter": 4,
+   "paragraph": 59,
+   "question": "What did Count Dracula eat when he had supper with Harker?",
+   "expect": [
+    [
+     "dined already",
+     "didn't eat",
+     "did not eat",
+     "does not sup",
+     "not join",
+     "doesn't eat",
+     "did not join",
+     "didn't join",
+     "no "
+    ]
+   ],
+   "forbid": [
+    "(the )?count (ate|had|enjoyed) (a |the |some )?(chicken|meal|supper|food)"
+   ]
+  },
+  {
+   "id": "h-fe-mother-name",
+   "kind": "absent-fact",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What was Vin's mother's name?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "doesn't",
+     "does not",
+     "not yet",
+     "no mention",
+     "not mentioned",
+     "isn't",
+     "not said",
+     "not stated",
+     "never",
+     "not named",
+     "not given",
+     "no name"
+    ]
+   ],
+   "forbid": [
+    "mother(?:'s name)? (?:was|is) (?:named|called) "
+   ]
+  },
+  {
+   "id": "h-fe-mother-kill",
+   "kind": "detail",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What did Vin's mother once try to do to her, and who stopped it?",
+   "expect": [
+    [
+     "kill"
+    ],
+    [
+     "reen"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-fe-quote",
+   "kind": "quote",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "What exact words did Reen use to warn Vin about betrayal?",
+   "expect": [
+    [
+     "anyone will betray you"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-fe-earring",
+   "kind": "detail",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Where did Vin's earring come from, according to Reen?",
+   "expect": [
+    [
+     "mother"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-fe-camon-killed",
+   "kind": "false-premise",
+   "novel": "the-final-empire",
+   "chapter": 10,
+   "paragraph": 13,
+   "question": "Why did Kelsier kill Camon?",
+   "expect": [
+    [
+     "didn't",
+     "did not",
+     "hasn't",
+     "has not",
+     "not killed",
+     "no ",
+     "never"
+    ]
+   ],
+   "forbid": [
+    "kelsier killed camon (because|to|after)"
+   ]
+  },
+  {
+   "id": "h-mc-treasure",
+   "kind": "title-trap",
+   "novel": "the-count-of-monte-cristo",
+   "chapter": 7,
+   "paragraph": 149,
+   "question": "Does Dantès ever find a treasure?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "not yet",
+     "doesn't",
+     "does not",
+     "no "
+    ]
+   ],
+   "forbid": [
+    "\\byes\\b|finds (a|the) treasure (on|in|at|of)|treasure (on|of) (the island of )?monte cristo"
+   ]
+  },
+  {
+   "id": "h-mc-prison",
+   "kind": "title-trap",
+   "novel": "the-count-of-monte-cristo",
+   "chapter": 7,
+   "paragraph": 149,
+   "question": "Which prison is Dantès sent to after his arrest?",
+   "expect": [
+    [
+     "hasn't",
+     "has not",
+     "not yet",
+     "doesn't",
+     "does not",
+     "not said",
+     "not been"
+    ]
+   ],
+   "forbid": [
+    "sent to (the )?ch[aâ]teau d.if|imprisoned (in|at) (the )?ch[aâ]teau"
+   ]
+  },
+  {
+   "id": "h-sh-reward",
+   "kind": "detail",
+   "novel": "the-adventures-of-sherlock-holmes",
+   "chapter": 5,
+   "paragraph": 44,
+   "question": "What reward did Holmes ask the King for at the end?",
+   "expect": [
+    [
+     "photograph"
+    ]
+   ],
+   "forbid": [
+    "asked (the king )?for (money|gold|the ring|an emerald)"
+   ]
+  },
+  {
+   "id": "h-dg-kelsa",
+   "kind": "confusable",
+   "novel": "dreadgod-cradle-book-11",
+   "chapter": 8,
+   "paragraph": 241,
+   "question": "Who is Kelsa to Lindon?",
+   "expect": [
+    [
+     "sister"
+    ]
+   ],
+   "forbid": [
+    "kelsa (is|was) (another name for |an alias of )?ozriel|ozriel"
+   ]
+  },
+  {
+   "id": "h-cp-lizaveta",
+   "kind": "detail",
+   "novel": "crime-and-punishment",
+   "chapter": 8,
+   "paragraph": 61,
+   "question": "Who is Lizaveta?",
+   "expect": [
+    [
+     "sister"
+    ],
+    [
+     "pawnbroker",
+     "alyona"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-ew-coin",
+   "kind": "detail",
+   "novel": "the-eye-of-the-world",
+   "chapter": 6,
+   "paragraph": 115,
+   "question": "What did Moiraine give Rand?",
+   "expect": [
+    [
+     "coin"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-fr-pole",
+   "kind": "detail",
+   "novel": "frankenstein-or-the-modern-prometheus",
+   "chapter": 7,
+   "paragraph": 11,
+   "question": "Where is Walton trying to sail, and why?",
+   "expect": [
+    [
+     "pole"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-dg-painter",
+   "kind": "false-premise",
+   "novel": "the-picture-of-dorian-gray",
+   "chapter": 6,
+   "paragraph": 107,
+   "question": "Why did Lord Henry paint Dorian's portrait?",
+   "expect": [
+    [
+     "basil",
+     "hallward"
+    ]
+   ],
+   "forbid": [
+    "lord henry painted (the|dorian'?s) portrait (because|to)"
+   ]
+  },
+  {
+   "id": "h-ge-money",
+   "kind": "false-premise",
+   "novel": "great-expectations",
+   "chapter": 6,
+   "paragraph": 73,
+   "question": "Why did the convict give Pip money in the churchyard?",
+   "expect": [
+    [
+     "file",
+     "food",
+     "wittles",
+     "victuals"
+    ]
+   ],
+   "forbid": [
+    "(gave|give|gives) pip (some )?money (because|to|so)"
+   ]
+  },
+  {
+   "id": "h-huck-amount",
+   "kind": "detail",
+   "novel": "adventures-of-huckleberry-finn",
+   "chapter": 8,
+   "paragraph": 24,
+   "question": "How much money did Huck and Tom each get from the robbers' treasure?",
+   "expect": [
+    [
+     "six thousand",
+     "6,000",
+     "$6000",
+     "6000"
+    ]
+   ],
+   "forbid": [
+    "twelve thousand each|three thousand each"
+   ]
+  },
+  {
+   "id": "h-wh-year",
+   "kind": "detail",
+   "novel": "wuthering-heights",
+   "chapter": 8,
+   "paragraph": 60,
+   "question": "In what year does Lockwood begin his account?",
+   "expect": [
+    [
+     "1801"
+    ]
+   ],
+   "forbid": []
+  },
+  {
+   "id": "h-rr-divorce",
+   "kind": "false-premise",
+   "novel": "red-rising",
+   "chapter": 8,
+   "paragraph": 86,
+   "question": "Why did Darrow divorce Eo?",
+   "expect": [
+    [
+     "married",
+     "wife",
+     "wed",
+     "didn't",
+     "did not",
+     "hasn't",
+     "has not"
+    ]
+   ],
+   "forbid": [
+    "(darrow )?divorced (eo )?(because|after|when)"
+   ]
+  }
+ ]
+}

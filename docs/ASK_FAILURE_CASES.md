@@ -238,6 +238,19 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
 - Best on "why"/multi-hop (betrayal, Hindley, Fernand) and on spoiler traps:
   says the character/event hasn't appeared yet and what has.
 
+### 24. Hard set: hallucination bait on Claude Haiku 5.5 (2026-12-09, local snapshot, 0 Cloudflare requests)
+- `ask_cases_hard.json`, 21 questions x 2: false premises (6), exact details
+  and quotes (9), facts the book never gives (1), contents-page/title traps (2),
+  confusable characters (1)... verified against the snapshot text.
+- Checker 15/21; by hand ~19/21. **No hallucinations**: all 6 false premises
+  corrected with what did happen ("Kelsier didn't kill Camon: he told Milev to
+  let him live but not enjoy it"); no invented name for Vin's mother; no
+  title leak from Monte Cristo's contents page ("The Château d'If", "The
+  Treasure"); the Reen quote it gave is verbatim (ch 8, "seemed to whisper").
+- Wrong (2): earring, mother's attempt -> "not revealed". Search misses, not
+  the model: neither passage was in the prompt. Lowercase rare nouns
+  ("earring") get no keyword boost (only capitalised terms do).
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,

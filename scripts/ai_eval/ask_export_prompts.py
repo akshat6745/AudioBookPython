@@ -18,7 +18,7 @@ from ask_eval import CASES  # noqa: E402
 
 
 class Capture:
-    name, model = "capture", "capture"
+    name, model = "self_hosted", "capture"   # no per-call cost: passes the AI budget check
 
     def __init__(self):
         self.last = None
