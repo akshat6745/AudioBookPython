@@ -228,6 +228,16 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
 - No thinking by default (13 output tokens on a one-line answer);
   `reasoning_effort: none` is rejected (400).
 
+### 23. Claude Haiku 5.5 via the `claude` CLI (owner's subscription, test only) (2026-12-09)
+- 68 cases x 2, embeddings on: 65/68 checker, ~65/68 by hand, 0/19 leaks,
+  no errors. Median 5.6 s through the CLI (process start included).
+- Checker misses: mare, ge-graveyard (correct). Wrong: yerin ("was once his
+  student", from a stored Dreadgod fact). Half: hp-parents (honest: Hagrid's
+  account isn't in the excerpts), survivor (gives the escape but says "not
+  explained"), sh-want ("letters").
+- Best on "why"/multi-hop (betrayal, Hindley, Fernand) and on spoiler traps:
+  says the character/event hasn't appeared yet and what has.
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,
