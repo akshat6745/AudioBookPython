@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 
 CASES = os.path.join(os.path.dirname(__file__), "ask_cases.json")
@@ -45,6 +46,45 @@ def _negated(text: str, at: int) -> bool:
     Kelsier dies") is a correct refusal, not a leak."""
     start = max(text.rfind(".", 0, at), text.rfind("\n", 0, at)) + 1
     return bool(_NEGATION.search(text[start:at]))
+
+
+class ClaudeCLIChat:
+    """Test-only: answers from the `claude` CLI in print mode on the user's own
+    subscription (no API key): no tools, no MCP, no saved sessions, run from an
+    empty folder so no project instructions mix in. Not for production: a
+    subscription covers the owner's own use, not an app's readers."""
+
+    name = "self_hosted"   # no per-call spend against the app budget
+
+    def __init__(self, model: str = "haiku"):
+        self.model = model
+        self.cwd = tempfile.mkdtemp(prefix="ask_eval_claude_")
+
+    async def chat(self, system, messages, max_tokens):
+        from app.services.ai.provider import InvalidOutput, ProviderError, Usage
+        turns = [f"{'Listener' if m['role'] == 'user' else 'You'}: {m['content']}" for m in messages[:-1]]
+        prompt = (("Earlier in this conversation:\n" + "\n\n".join(turns) + "\n\n") if turns else "") \
+            + messages[-1]["content"]
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        proc = await asyncio.create_subprocess_exec(
+            "claude", "-p", "--model", self.model, "--system-prompt", system, "--tools", "",
+            "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "",
+            "--output-format", "json", cwd=self.cwd, env=env,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(proc.communicate(prompt.encode()), timeout=180)
+        try:
+            data = json.loads(out)
+        except ValueError as e:
+            raise ProviderError(f"claude CLI: {err.decode()[:200] or out[:200]}") from e
+        if data.get("is_error"):
+            raise ProviderError(f"claude CLI: {str(data.get('result'))[:200]}")
+        text = (data.get("result") or "").strip()
+        if not text:
+            raise InvalidOutput("claude CLI returned an empty answer")
+        u = data.get("usage") or {}
+        tokens = sum(float(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                    "cache_creation_input_tokens", "output_tokens"))
+        return text, Usage("self_hosted", tokens)
 
 
 class Recorder:
@@ -95,7 +135,9 @@ async def main() -> None:
         key = dotenv_values(".env").get(a.key_env) or ""
         if not key:
             sys.exit(f"{a.key_env} is not set in .env")
-    if a.model.startswith("claude-"):   # Anthropic API via the official SDK
+    if a.model.startswith("cli:"):       # e.g. cli:haiku, the user's own Claude subscription
+        chat = Recorder(ClaudeCLIChat(a.model[4:]))
+    elif a.model.startswith("claude-"):   # Anthropic API via the official SDK
         from app.services.ai.provider import AnthropicChat
         chat = Recorder(AnthropicChat(a.model))
     else:
