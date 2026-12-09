@@ -385,3 +385,17 @@ def test_claude_chat_provider_sends_thinking_off_and_prices_the_call():
     assert sent["output_config"] == {"effort": "low"} and sent["system"] == "sys"
     assert text == "Reen left her."
     assert usage.provider == "anthropic" and abs(usage.usd - 0.0005) < 1e-9
+
+
+def test_a_rare_word_finds_its_passage_despite_common_words(env, monkeypatch):
+    """"earring" is in one passage; the common words of the question match
+    many others. The rare word's passage must reach the model."""
+    d1, chat = env
+    text = {**TEXT, 2: ["Mara learned the bell rings twice at dusk.", "She walked to the gate.",
+                        "Mara kept the earring her mother gave her.", "The gate was shut.",
+                        "Mara and Tomas talked by the gate.", "Mara came back at dusk.",
+                        "Tomas said Mara came from the city.", "Mara kept walking."]}
+    monkeypatch.setattr(ai_api, "_read_paragraphs", lambda key: tuple(text[int(key[1:])]))
+    _at(d1, 3, 0)
+    _ask("Where did Mara's earring come from?")
+    assert "the earring her mother gave her" in _sent(chat)

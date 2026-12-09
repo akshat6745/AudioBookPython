@@ -278,6 +278,7 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
     meaning when an embedding model is configured, fused."""
     words = keywords(question)
     keyword_lists: list[list[dict]] = []
+    rare_lists: list[list[dict]] = []
     if words:
         if len(words) > 1:
             keyword_lists.append(await _fts(
@@ -286,8 +287,18 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
             ai_db, novel_id, " OR ".join(f'"{w}"' for w in words), pos, CANDIDATES))
         # Capitalised terms ("Survivor", "Eleventh Metal") on their own: rare
         # words that the all-words search loses to "call" or "why".
-        for term in terms_in(question)[:3]:
+        terms = terms_in(question)[:3]
+        for term in terms:
             keyword_lists.append(await _fts(ai_db, novel_id, f'"{term}"', pos, CANDIDATES))
+        # Rare words ("earring") the same way, whatever their case: a word few
+        # passages contain is the question's real subject, and the all-words
+        # and any-word searches bury it under common ones. The two rarest
+        # together catch a passage that names both ("mother" + "kill").
+        rare = await rare_words(ai_db, novel_id, [w for w in words if w not in terms], pos)
+        for w in rare[:RARE_ALONE]:
+            rare_lists.append(await _fts_exact(ai_db, novel_id, [w], pos))
+        if len(rare) >= 2:
+            rare_lists.append(await _fts_exact(ai_db, novel_id, rare[:2], pos))
         for c in named_in(question, cast or [])[:3]:
             names = [n for n in [c["name"], *c.get("aliases", [])] if n]
             name_words = {x.lower() for n in names for x in n.split()}
@@ -298,6 +309,9 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
             keyword_lists.append(await _fts(ai_db, novel_id, match, pos, CANDIDATES))
     keyword_lists = [k for k in keyword_lists if k]
     rankings = [(1.0, k) for k in keyword_lists]
+    # A rare word is the question's subject: its passages outrank the rest,
+    # so the per-chapter cap keeps them ("earring" lost to two other ch. 7 hits).
+    rankings += [(RARE_WEIGHT, k) for k in rare_lists if k]
     if embed is not None:
         near = await _nearest(ai_db, embed, novel_id, question, pos, 4 * CANDIDATES)
         if near:
@@ -311,6 +325,46 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
             if inside:
                 rankings.append((float(max(1, len(keyword_lists))), inside))
     return _fuse(rankings, RETRIEVE, pos.chapter, pos.paragraph)
+
+
+RARE_MAX_PASSAGES = 8   # a word in at most this many passages counts as rare
+RARE_ALONE = 2
+RARE_WEIGHT = 2.0
+
+
+async def _fts_exact(ai_db, novel_id: str, words: list[str], pos: Position) -> list[dict]:
+    """Passages with all `words`, those holding each word as written first:
+    the porter stemmer also matches "earring" to "ear"."""
+    match = " AND ".join(f'"{w}"' for w in words)
+    try:
+        rows = await ai_db.query(
+            "SELECT chapter_number, start_index, end_index, text FROM chunk_fts "
+            "WHERE chunk_fts MATCH ? AND novel_id = ? " + _BEFORE
+            + " ORDER BY bm25(chunk_fts) LIMIT ?",
+            [match, novel_id, pos.chapter, pos.chapter, pos.paragraph, CANDIDATES])
+    except Exception:  # noqa: BLE001 - a malformed MATCH must not fail the ask
+        return []
+    exact = [r for r in rows
+             if all(re.search(rf"\b{re.escape(w)}", (r.get("text") or "").lower()) for w in words)]
+    rest = [r for r in rows if r not in exact]
+    return [{k: r[k] for k in ("chapter_number", "start_index", "end_index")} for r in exact + rest]
+
+
+async def rare_words(ai_db, novel_id: str, words: list[str], pos: Position) -> list[str]:
+    """The question's words found in 1..RARE_MAX_PASSAGES passages before the
+    position, rarest first (each count is one FTS query on the local AI db)."""
+    counted = []
+    for w in words:
+        try:
+            rows = await ai_db.query(
+                "SELECT COUNT(*) AS n FROM chunk_fts WHERE chunk_fts MATCH ? AND novel_id = ? "
+                + _BEFORE, [f'"{w}"', novel_id, pos.chapter, pos.chapter, pos.paragraph])
+        except Exception:  # noqa: BLE001 - a malformed MATCH must not fail the ask
+            continue
+        n = int(rows[0]["n"]) if rows else 0
+        if 0 < n <= RARE_MAX_PASSAGES:
+            counted.append((n, w))
+    return [w for _, w in sorted(counted)]
 
 
 def terms_in(question: str) -> list[str]:
