@@ -363,3 +363,25 @@ def test_ask_stops_when_the_ai_budget_is_used_up(env, monkeypatch):
     with pytest.raises(HTTPException) as e:
         _ask("What did Mara hide?")
     assert e.value.status_code == 503 and len(chat.calls) == calls
+
+
+def test_claude_chat_provider_sends_thinking_off_and_prices_the_call():
+    """AnthropicChat: thinking off + low effort, text joined, usage priced at
+    Claude Haiku 5.5 rates, a cut-off reply trimmed to the last sentence."""
+    from types import SimpleNamespace as NS
+    from app.services.ai.provider import AnthropicChat
+
+    sent = {}
+
+    class Messages:
+        async def create(self, **kw):
+            sent.update(kw)
+            return NS(stop_reason="max_tokens", content=[NS(type="text", text="Reen left her. He went")],
+                      usage=NS(input_tokens=4000, output_tokens=200))
+
+    text, usage = run(AnthropicChat(client=NS(messages=Messages())).chat(
+        "sys", [{"role": "user", "content": "q"}], 300))
+    assert sent["model"] == "claude-haiku-5-5" and sent["thinking"] == {"type": "disabled"}
+    assert sent["output_config"] == {"effort": "low"} and sent["system"] == "sys"
+    assert text == "Reen left her."
+    assert usage.provider == "anthropic" and abs(usage.usd - 0.0005) < 1e-9

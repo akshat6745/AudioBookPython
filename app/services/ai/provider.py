@@ -213,6 +213,48 @@ class OpenAICompatChat:
         return text, Usage(SELF_HOSTED, units)
 
 
+# Claude Haiku 5.5 list prices, prompts up to 100K tokens (ours are ~4K).
+HAIKU_USD_PER_M_IN = 0.10
+HAIKU_USD_PER_M_OUT = 0.50
+
+
+class AnthropicChat:
+    """Ask answers from Claude via the official Anthropic SDK. Answers are 1-4
+    sentences grounded in the prompt, so thinking is off and effort low: the
+    cost per question stays ~4K input tokens + a short reply."""
+
+    name = ANTHROPIC
+
+    def __init__(self, model: str = "claude-haiku-5-5", effort: str = "low", client=None):
+        self.model = model
+        self.effort = effort
+        self._client = client
+
+    async def chat(self, system: str, messages: list[dict], max_tokens: int):
+        import anthropic
+        client = self._client or anthropic.AsyncAnthropic()   # ANTHROPIC_API_KEY or an `ant auth login` profile
+        try:
+            resp = await client.messages.create(
+                model=self.model, max_tokens=max_tokens, system=system, messages=messages,
+                thinking={"type": "disabled"}, output_config={"effort": self.effort},
+            )
+        except anthropic.APIConnectionError as e:
+            raise ProviderError(f"Claude unreachable: {type(e).__name__}") from e
+        except anthropic.APIStatusError as e:
+            raise ProviderError(f"Claude HTTP {e.status_code}: {e.message[:200]}") from e
+        if resp.stop_reason == "refusal":
+            raise ProviderError("Claude declined the request")
+        text = "".join(b.text for b in resp.content if b.type == "text").strip()
+        if not text:
+            raise InvalidOutput("Claude returned an empty answer")
+        if resp.stop_reason == "max_tokens":   # cut off: end at the last full sentence
+            cut = max(text.rfind(". "), text.rfind("! "), text.rfind("? "))
+            text = text[:cut + 1] if cut > 0 else text + "…"
+        i, o = resp.usage.input_tokens, resp.usage.output_tokens
+        usd = i * HAIKU_USD_PER_M_IN / 1e6 + o * HAIKU_USD_PER_M_OUT / 1e6
+        return text, Usage(ANTHROPIC, float(i + o), usd)
+
+
 def get_chat_provider() -> Optional[ChatProvider]:
     """None when no chat model is configured."""
     if not settings.AI_CHAT_URL:

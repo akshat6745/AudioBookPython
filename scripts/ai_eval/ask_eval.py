@@ -95,7 +95,11 @@ async def main() -> None:
         key = dotenv_values(".env").get(a.key_env) or ""
         if not key:
             sys.exit(f"{a.key_env} is not set in .env")
-    chat = Recorder(OpenAICompatChat(a.url, a.model, api_key=key, no_think=a.no_think))
+    if a.model.startswith("claude-"):   # Anthropic API via the official SDK
+        from app.services.ai.provider import AnthropicChat
+        chat = Recorder(AnthropicChat(a.model))
+    else:
+        chat = Recorder(OpenAICompatChat(a.url, a.model, api_key=key, no_think=a.no_think))
     embed = OpenAICompatEmbed(a.embed_url, a.embed) if a.embed else None
     ai_db, d1 = get_ai_db(), get_d1_client()
     results = []
