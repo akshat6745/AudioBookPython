@@ -217,6 +217,17 @@ isn't worth its memory; 14B leaked. Runs on a Mac or a small server (~2.5 GB).
 - Thinking: "/no_think" did not stop qwen3.8's reasoning (200 hidden tokens on
   a one-line answer); `chat_template_kwargs: {enable_thinking: false}` does.
 
+### 22. Gemini Flash-Lite (`gemini-flash-lite-latest`) via the OpenAI-compatible API (2026-12-09)
+- 68 cases x 2: 50/68 checker; 10 runs hit HTTP 429 "exceeded your current
+  quota" from case 11 on (5 questions never answered): the key behaved like a
+  free-tier key, not one drawing on paid credit.
+- Of the answered: ~58/63 by hand; 0 spoiler leaks (spoil-rashek is a checker
+  miss). Weaker than qwen3.8-27b: tacks "the story hasn't revealed..." onto
+  answers, over-refuses yerin/dockson, wrong on sh-want ("letters", not the
+  photograph), once names Mrs. Dean as the narrator. Median 2.75 s.
+- No thinking by default (13 output tokens on a one-line answer);
+  `reasoning_effort: none` is rejected (400).
+
 ## Analysis-side failures found on the way
 
 - Run 9 (GPU): 23/39 chapters failed. With one [Section n] marker in a part,
