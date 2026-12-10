@@ -2,7 +2,7 @@
 
 Used when settings.LOCAL_DATA_DIR is set (never in production). D1 is SQLite,
 so the app's SQL runs unchanged. The schema is created on first open from the
-same files production uses: sql/d1_schema.sql + sql/add_ai.sql.
+same files production uses: sql/d1_schema.sql + sql/add_ai.sql + sql/add_story_arcs.sql.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ def apply_schema(db: sqlite3.Connection) -> None:
     if "italic_paragraphs" not in cols:  # local files made before italic marking
         db.execute("ALTER TABLE chapters ADD COLUMN italic_paragraphs TEXT")
     db.executescript((SQL_DIR / "add_ai.sql").read_text())
+    db.executescript((SQL_DIR / "add_story_arcs.sql").read_text())
     cols = {r[1] for r in db.execute("PRAGMA table_info(chapter_insights)")}
     if "sections" not in cols:  # local files made before section summaries
         db.execute("ALTER TABLE chapter_insights ADD COLUMN sections TEXT NOT NULL DEFAULT '[]'")

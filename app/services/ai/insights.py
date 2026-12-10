@@ -380,6 +380,63 @@ def alias_grounded(alias: str, words: set[str]) -> bool:
     return bool(w) and w <= words
 
 
+_TOKEN = re.compile(r"[A-Za-z][A-Za-z'’-]*")
+
+
+def name_in_text(name: str, words: set[str]) -> str:
+    """`name` cut down to the words this chapter's text uses: "Bertha Mason"
+    in a chapter that only says "Mason" gives "Mason". Titles stay ("Mr.
+    Mason"). '' when no identifying word is left."""
+    kept = []
+    for tok in name.split():
+        core = _TOKEN.search(tok)
+        w = core.group(0).lower().rstrip("'’s") if core else ""
+        if w and (w in words or core.group(0).lower() in words or w in _NAME_STOPWORDS):
+            kept.append(tok)
+    out = " ".join(kept).strip(" ,;:-")
+    return out if _name_words(out) else ""
+
+
+def _known_names(cast: list[dict]) -> set[str]:
+    return {n.lower() for c in cast for n in [c.get("name", ""), *c.get("aliases", [])] if n}
+
+
+def guard_names(characters: list[dict], words: set[str], cast: list[dict]) -> list[dict]:
+    """Spoiler guard: every stored name must be in this chapter's text or the
+    known cast from earlier chapters. Models fill in names they know from
+    their training (Qwen 4 called Jane Eyre's visitor Mason "Bertha Mason" in
+    chapter 19; the book names her in chapter 26). Such a name becomes a
+    grounded alias or the grounded part of it; with neither, the character
+    is dropped. Renamed entries that land on another's name are merged."""
+    known = _known_names(cast)
+    out: list[dict] = []
+    by_name: dict[str, dict] = {}
+    for c in characters:
+        name = c["name"]
+        if name.lower() not in known and not alias_grounded(name, words):
+            alt = next((a for a in c.get("aliases", []) if alias_grounded(a, words)), "")
+            name = alt or name_in_text(name, words)
+            if not name:
+                continue
+        aliases = [a for a in c.get("aliases", []) if a.lower() != name.lower()]
+        hit = by_name.get(name.lower())
+        if hit:
+            hit["facts"] += [f for f in c.get("facts", []) if f not in hit["facts"]]
+            hit["aliases"] += [a for a in aliases if a not in hit["aliases"]]
+            continue
+        entry = {**c, "name": name, "aliases": aliases, "facts": list(c.get("facts", []))}
+        by_name[name.lower()] = entry
+        out.append(entry)
+    return out
+
+
+def guard_speaker(name: str, words: set[str], allowed: set[str]) -> str:
+    """The speaker name to store, under the same rule as `guard_names`."""
+    if name.lower() in allowed or alias_grounded(name, words):
+        return name
+    return name_in_text(name, words)
+
+
 def _contains_name(label: str, name: str) -> bool:
     """`label` is `name` or holds all of its words ("Aunt Charity" ⊇ "Charity",
     "Wei Shi Kelsa" ⊇ "Kelsa")."""
@@ -641,6 +698,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
     characters = [{**c, "aliases": [a for a in c["aliases"] if alias_grounded(a, words)]}
                   for c in characters]
     characters = ground_characters(characters, words)
+    characters = guard_names(characters, words, cast)
     moods: list[str] = []
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]
@@ -682,8 +740,10 @@ async def analyse_speakers(
     # A speaker whose name isn't in this chapter is a leak from earlier
     # chapters; the default voice is better than the wrong one.
     words = text_words(paragraphs)
-    speakers = {i: n for i, n in speakers.items() if grounded(n, words)}
-    return speakers, failed
+    allowed = _known_names(cast) | _known_names(characters)
+    speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
+                if grounded(n, words)}
+    return {i: n for i, n in speakers.items() if n}, failed
 
 
 async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
@@ -717,3 +777,11 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     # Ask's searchable notes for this chapter came from the old sections.
     await rt.ai_db.execute("DELETE FROM note_vec WHERE novel_id = ? AND chapter_number = ?",
                            [job.novel_id, job.chapter_number])
+    # Blocks, arcs and character timelines this chapter completed. Their
+    # failure never fails the chapter: the next chapter retries them.
+    from app.services.ai import arcs
+    try:
+        await arcs.build_ready(rt, job.novel_id, job.chapter_number)
+    except Exception as e:  # noqa: BLE001  (budget too: the chapter itself is stored)
+        arcs.logger.warning("story arcs not built", novel=job.novel_id,
+                       chapter=job.chapter_number, error=f"{type(e).__name__}: {e}")

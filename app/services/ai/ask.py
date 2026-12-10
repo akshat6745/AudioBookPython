@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from app.services.ai import budget
+from app.services.ai import arcs, budget
 from app.services.ai.insights import ITALIC_LABEL, italic_set, mark_italic, merge_characters  # noqa: F401
 from app.services.ai.provider import ChatProvider
 
@@ -55,6 +55,29 @@ SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
 ANSWER_MAX_TOKENS = 350
 MAX_QUESTION_CHARS = 300
+# Big-picture questions ("Sunny's whole development", "the story so far"):
+# answered from the summary pyramid and character timelines (arcs.py), with
+# a few passages, in about the same packet size as a normal question.
+BIG_PASSAGES = 3
+BIG_RECENT_WORDS = 300
+BIG_CAST = 6
+BIG_FACTS = 8
+BIG_ANSWER_MAX_TOKENS = 600
+BIG_STORY_WORDS = 1800      # story summaries in the packet: finer detail while it fits
+BIG_SINCE_WORDS = 900       # ... after a character's timeline
+
+_BIG_PICTURE = re.compile(
+    r"\b(develop(ment|ed)?|journey|character arc|grow(n|th)|grew|evolv(e|ed|ing)|evolution"
+    r"|so far|until now|up to now|whole story|entire|over the course|throughout|over time"
+    r"|everything (about|we know|that has happened)|all (about|we know)|recap|summar(y|i[sz]e)"
+    r"|catch me up|what (has|have) happened|backstory"
+    r"|how (has|have|did) [\w'’ ]{1,40}? (changed?|grown|developed|evolved|become))\b", re.I)
+
+
+def is_big_picture(question: str) -> bool:
+    """A whole-story question, answered from arcs and timelines rather than a
+    handful of searched passages."""
+    return bool(_BIG_PICTURE.search(question))
 
 _STOP = set("""
 a an the and or but if then so of to in on at by for with from about into over after
@@ -469,7 +492,8 @@ def epigraph_indexes(italic: set[int], n: int) -> set[int]:
 
 async def recent_paragraphs(d1, novel_id: str, pos: Position,
                             read_paragraphs: Callable[[str], Any],
-                            skip_epigraphs: bool = False) -> tuple[int, list[str]]:
+                            skip_epigraphs: bool = False,
+                            max_words: int = RECENT_WORDS) -> tuple[int, list[str]]:
     """The stretch just heard: paragraphs up to and including the one being
     heard, about RECENT_WORDS words. Questions about the current scene ("what
     happened to Pew?") are answered from here whatever search ranks first.
@@ -485,7 +509,7 @@ async def recent_paragraphs(d1, novel_id: str, pos: Position,
     skip = epigraph_indexes(italic, len(paragraphs)) if skip_epigraphs else set()
     end = min(len(paragraphs), pos.paragraph + 1)
     start, words = end, 0
-    while start > 0 and words < RECENT_WORDS:
+    while start > 0 and words < max_words:
         start -= 1
         words += len(paragraphs[start].split())
     return start, group_italic([(paragraphs[i], i in italic) for i in range(start, end)
@@ -691,6 +715,13 @@ SYSTEM = (
     "answer with that explanation and say who gave it. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
+_LENGTH = "Answer in at most 4 sentences of plain prose, no lists, no headings."
+# Big-picture questions get room for the whole arc, told in order.
+BIG_SYSTEM = SYSTEM.replace(_LENGTH, (
+    "This is a question about the story or a character over time: answer from the "
+    "timeline and summaries in order, earliest first, in at most 8 sentences of plain "
+    "prose, no lists, no headings."))
+assert BIG_SYSTEM != SYSTEM
 
 
 def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
@@ -705,6 +736,54 @@ def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
     ranked = sorted(enumerate(facts), key=lambda x: (
         -len(words & {w.lower().strip(".,;'’") for w in x[1].split()}), x[0]))
     return [f for _, f in ranked[:NAMED_FACTS]]
+
+
+def _span(item: dict, name) -> str:
+    """The book's own names for a stretch ("Chapter 3 to Chapter 12"), not the
+    app's chapter numbers, which count front matter too."""
+    if item["first"] == item["last"]:
+        return name(item["first"])
+    return f"{name(item['first'])} to {name(item['last'])}"
+
+
+def build_big_prompt(question: str, pos: Position, story: list[dict], sections: list[str],
+                     cast: list[dict], timelines: list[tuple[dict, list[dict]]],
+                     excerpts: list[dict], recent: list[str],
+                     labels: dict[int, str] | None = None) -> str:
+    """The packet for a big-picture question: the story so far as the
+    coarsest summaries that end before the listener's chapter, the named
+    characters' timelines, then a few passages and the lines just heard."""
+    labels = labels or {}
+    name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
+    here = name(pos.chapter)
+    parts = [f"The listener is in {here}. Everything below is from before their position."]
+    for c, lines in timelines:
+        if lines:
+            parts.append(f"How {c['name']} has changed so far (oldest first):\n" + "\n".join(
+                f"- {_span(t, name)}: {t['text']}" for t in lines))
+        recent_facts = (c.get("facts") or [])[-BIG_FACTS:]
+        if recent_facts:
+            parts.append(f"Latest facts about {c['name']}: " + "; ".join(recent_facts))
+    if story:
+        label = "Story since then" if any(t for _, t in timelines) else "The story so far"
+        parts.append(f"{label}, in order:\n" + "\n".join(
+            f"- {_span(i, name)}: {i['summary']}" for i in story))
+    if sections:
+        parts.append(f"So far in {here}:\n" + "\n".join(f"- {s}" for s in sections))
+    named = [c for c, _ in timelines]
+    others = [c for c in cast if c not in named and c.get("role")][:BIG_CAST]
+    if named or others:
+        parts.append("Characters:\n" + "\n".join(
+            f"- {c['name']}" + (f" (also {', '.join(c['aliases'][:2])})" if c.get("aliases") else "")
+            + f": {c.get('role') or 'no description yet'}" for c in named + others))
+    if excerpts:
+        parts.append("Key passages:\n" + "\n\n".join(
+            f"[{name(e['chapter_number'])}]\n{e['text']}" for e in excerpts))
+    if recent:
+        parts.append("What the listener just heard (most recent last):\n" + "\n".join(
+            p[:EXCERPT_CHARS] for p in recent))
+    parts.append(f"Question: {question}")
+    return "\n\n".join(parts)
 
 
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
@@ -748,7 +827,7 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
 async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id: str,
               pos: Position, question: str, history: list[dict],
               read_paragraphs: Callable[[str], Any], daily_limit: int,
-              use_cache: bool = True, embed=None) -> Answer:
+              use_cache: bool = True, embed=None, big_picture: bool = True) -> Answer:
     summaries, sections, cast = await story_so_far(ai_db, novel_id, pos)
     if not history:
         hit = glossary(question, cast)
@@ -781,30 +860,54 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if history:
         last = history[-1]
         search_text = f"{last['question']} {last['answer'][:300]} {question}"
+    big = big_picture and is_big_picture(question)
     notes = (await relevant_notes(ai_db, embed, novel_id, search_text, pos)
-             if embed is not None else [])
+             if embed is not None and not big else [])
     hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast, notes)
     skip_epigraphs = not wants_documents(question)
-    recent_start, recent = await recent_paragraphs(d1, novel_id, pos, read_paragraphs,
-                                                   skip_epigraphs)
+    recent_start, recent = await recent_paragraphs(
+        d1, novel_id, pos, read_paragraphs, skip_epigraphs,
+        BIG_RECENT_WORDS if big else RECENT_WORDS)
     # Passages already inside the stretch just heard would only repeat it.
     hits = [h for h in hits if not (h["chapter_number"] == pos.chapter
                                     and int(h["start_index"]) >= recent_start)]
+    if big:
+        hits = hits[:BIG_PASSAGES]
     excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs, skip_epigraphs)
+    story: list[dict] = []
+    timelines: list[tuple[dict, list[dict]]] = []
+    if big:
+        for c in named_in(question, cast)[:2]:
+            timelines.append((c, await arcs.timeline(
+                ai_db, novel_id, [c["name"], *c.get("aliases", [])], pos.chapter)))
+        # A character's timeline already tells their past: the story is then
+        # told only from where the timeline ends.
+        told = max((t[-1]["last"] for _, t in timelines if t), default=0)
+        story = await arcs.cover(ai_db, novel_id, pos.chapter,
+                                 budget_words=BIG_SINCE_WORDS if told else BIG_STORY_WORDS)
+        story = [i for i in story if i["first"] > told]
     labels = await chapter_labels(
         d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
                        *(e["chapter_number"] for e in excerpts),
-                       *(n["chapter_number"] for n in notes)])
+                       *(n["chapter_number"] for n in notes),
+                       *(x for i in story for x in (i["first"], i["last"])),
+                       *(x for _, t in timelines for i in t for x in (i["first"], i["last"]))])
     messages: list[dict] = []
     for turn in history[-HISTORY_TURNS:]:
         messages += [{"role": "user", "content": turn["question"][:MAX_QUESTION_CHARS]},
                      {"role": "assistant", "content": turn["answer"][:1500]}]
-    messages.append({"role": "user", "content": build_prompt(
-        question, pos, summaries, sections, cast, excerpts, recent, labels, notes)})
+    if big:
+        packet = build_big_prompt(question, pos, story, sections, cast, timelines,
+                                  excerpts, recent, labels)
+    else:
+        packet = build_prompt(question, pos, summaries, sections, cast, excerpts, recent,
+                              labels, notes)
+    messages.append({"role": "user", "content": packet})
     if not await budget.can_spend(ai_db, getattr(chat, "name", "")):
         raise BudgetUsedUp("AI budget for this period is used up")
     try:
-        text, usage = await chat.chat(SYSTEM, messages, ANSWER_MAX_TOKENS)
+        text, usage = await chat.chat(BIG_SYSTEM if big else SYSTEM, messages,
+                                      BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
     except Exception as e:  # noqa: BLE001
         raise ModelUnavailable(str(e)) from e
 
@@ -814,6 +917,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         "ON CONFLICT(user_id, day) DO UPDATE SET asks = ai_quota.asks + 1", [user_id, day])
     chapters = sorted({e["chapter_number"] for e in excerpts}
                       | {n["chapter_number"] for n in notes}
+                      | {i["last"] for i in story}
                       | {s["chapter"] for s in summaries[-2:]}
                       | ({pos.chapter} if sections or recent else set()))
     answer = Answer(text, "model", chapters)
