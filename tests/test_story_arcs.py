@@ -414,3 +414,72 @@ def test_facts_that_only_say_who_are_dropped(fact, vague):
     kept = insights.ground_characters([{"name": "Yerin", "facts": [fact]}],
                                       {"lindon", "sage", "red", "faith", "camon", "was"})
     assert (kept[0]["facts"] == []) is vague
+
+
+def test_british_single_quoted_dialogue_counts_as_dialogue():
+    british = ["Mrs Pemberton set down the teapot. ‘Well, I shan’t pretend.’",
+               "‘It wasn’t my fault,’ said Aoife.", "She looked at the garden.", "‘And the roses?’",
+               "'Gone,' said Aoife."]
+    assert insights.quoted_paragraphs(british) == [0, 1, 3, 4]
+    # Single quotes inside a double-quoted book are nested or scare quotes.
+    american = ["“He said, ‘The ship leaves at dawn.’ That’s all.”", "Dross made a disappointed ‘tch.’",
+                "No, not just ‘powerful.’ Overwhelming.", "“Fine,” Ines said.", "“Go,” he said."]
+    assert insights.quoted_paragraphs(american) == [0, 3, 4]
+    # Apostrophes alone are not dialogue.
+    assert insights.quoted_paragraphs(["Eithan’s void key was empty.", "It's late."]) == []
+
+
+def test_a_reanalysed_last_chapter_rebuilds_the_nodes_ending_there():
+    d1 = SqliteD1()
+    _book(d1, 25, parts={13})
+    rt = jobs.AIRuntime(d1, PyramidProvider())
+    for n in range(1, 26):
+        _insight(d1, n)
+        run(arcs.build_ready(rt, "book", n))
+    built = {r["first_chapter"]: r["created_at"] for r in d1.rows("SELECT * FROM story_nodes")}
+    d1.db.execute("UPDATE story_nodes SET summary = 'OLD'")
+    d1.db.execute("UPDATE character_timeline SET text = 'OLD'")
+    d1.db.commit()
+    # A chapter in the middle of block 1-10: nothing is rebuilt yet (a pass
+    # in order would otherwise rebuild the block once per chapter).
+    run(arcs.forget_ending_at(d1, "book", 5))
+    run(arcs.build_ready(rt, "book", 5))
+    assert {r["summary"] for r in d1.rows("SELECT summary FROM story_nodes")} == {"OLD"}
+    # Chapter 12 ends block 11-12 and arc 1-12: both rebuilt, and the arc's
+    # timeline; block 1-10 keeps its summary until chapter 10 is re-analysed.
+    run(arcs.forget_ending_at(d1, "book", 12))
+    run(arcs.build_ready(rt, "book", 12))
+    got = {(r["level"], r["first_chapter"]): r["summary"] for r in d1.rows("SELECT * FROM story_nodes")}
+    assert got[(1, 1)] == "OLD" and got[(1, 13)] == "OLD"
+    assert got[(1, 11)] != "OLD" and got[(2, 1)] != "OLD"
+    assert {r["text"] for r in d1.rows("SELECT text FROM character_timeline")} == {
+        "Mara grew.", "Tomas grew."}
+    assert set(built) == {r["first_chapter"] for r in d1.rows("SELECT * FROM story_nodes")}
+
+
+def test_deleting_a_book_forgets_its_ai_rows_only():
+    d1 = SqliteD1()
+    for book in ("book", "other_book"):
+        for t in ("story_nodes", "character_timeline"):
+            cols = "character, text" if t == "character_timeline" else "summary"
+            vals = "'Mara', 'x'" if t == "character_timeline" else "'x'"
+            d1.db.execute(f"INSERT INTO {t} (novel_id, level, first_chapter, last_chapter, {cols}, "
+                          f"model, prompt_version) VALUES (?, 2, 1, 10, {vals}, 'm', 1)", [book])
+        d1.db.execute("INSERT INTO chapter_insights (novel_id, chapter_number, summary, sections, "
+                      "characters, speakers, mood_tags, is_story, model, prompt_version) "
+                      "VALUES (?, 1, 's', '[]', '[]', '{}', '[]', 1, 'm', 7)", [book])
+        d1.db.execute("INSERT INTO ai_answers (key, answer) VALUES (?, 'a')",
+                      [ask.cache_key(book, ask.Position(3, 1), "who is Mara?")])
+    d1.db.commit()
+    # "book_" must not match "book" via LIKE's "_" wildcard (keys are "<id>:<hash>").
+    assert run(insights.forget_novel(d1, "book")) == []
+    for t in ("story_nodes", "character_timeline", "chapter_insights"):
+        assert [r["novel_id"] for r in d1.rows(f"SELECT novel_id FROM {t}")] == ["other_book"], t
+    assert [r["key"].split(":")[0] for r in d1.rows("SELECT key FROM ai_answers")] == ["other_book"]
+
+
+def test_forgetting_a_book_where_the_ai_tables_dont_exist_only_reports_them():
+    class NoTables:
+        async def execute(self, sql, params=None):
+            raise RuntimeError("no such table")
+    assert len(run(insights.forget_novel(NoTables(), "book"))) == len(insights.NOVEL_TABLES) + 1

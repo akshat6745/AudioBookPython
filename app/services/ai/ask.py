@@ -142,7 +142,8 @@ def normalise(question: str) -> str:
 
 def cache_key(novel_id: str, pos: Position, question: str) -> str:
     raw = f"{novel_id}|{pos.chapter}|{pos.paragraph}|{normalise(question)}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+    # Prefixed with the book, so deleting it can clear its answers.
+    return f"{novel_id}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
 
 # ── Index ─────────────────────────────────────────────────────────────────────

@@ -61,6 +61,19 @@ SECTION_MIN_WORDS = 900
 SECTION_MAX_LEN_WORDS = 2200
 
 _QUOTE = re.compile(r'["“”«»]')
+_SINGLE_OPEN = re.compile(r"(?:^|[\s(\[—–-])[‘'](?=\w)")
+
+
+def quoted_paragraphs(paragraphs: list[str]) -> list[int]:
+    """Indexes of paragraphs holding dialogue. Double quotes (or guillemets)
+    normally; a chapter printed with single quotes (British style: ‘Well,’ she
+    said) uses its opening single quotes when they outnumber double-quoted
+    paragraphs. Otherwise single quotes are nested or scare quotes (‘tch’)."""
+    double = [i for i, p in enumerate(paragraphs) if _QUOTE.search(p)]
+    single = [i for i, p in enumerate(paragraphs) if _SINGLE_OPEN.search(p)]
+    if len(single) > len(double):
+        return sorted(set(double) | set(single))
+    return double
 
 
 # ── Schemas (sent to the model's JSON mode and enforced here) ────────────────
@@ -729,7 +742,7 @@ async def analyse_speakers(
     A part whose output stays invalid after the retry is skipped: missing
     speakers fall back to the default voice, which beats losing the chapter.
     """
-    quoted = [i for i, p in enumerate(paragraphs) if _QUOTE.search(p)]
+    quoted = quoted_paragraphs(paragraphs)
     speakers: dict[int, str] = {}
     failed = 0
     if not quoted:
@@ -769,6 +782,28 @@ async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dic
     return {**story, "speakers": speakers}
 
 
+# Every AI table holding rows of one book (ai_answers keys start "<novel_id>:").
+NOVEL_TABLES = ("chapter_insights", "ai_jobs", "chunk_fts", "chunk_vec", "chunk_done",
+                "note_vec", "story_nodes", "character_timeline")
+
+
+async def forget_novel(ai_db, novel_id: str) -> list[str]:
+    """A deleted book: drop its AI rows, so a new upload that reuses the slug
+    never gets the old book's summaries, arcs or answers. Each table on its
+    own (a database without the AI tables raises "no such table"). Returns
+    the tables that failed."""
+    failed = []
+    statements = [(f"DELETE FROM {t} WHERE novel_id = ?", [novel_id]) for t in NOVEL_TABLES]
+    statements.append(("DELETE FROM ai_answers WHERE key LIKE ? ESCAPE '\\'",
+                       [novel_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + ":%"]))
+    for sql, params in statements:
+        try:
+            await ai_db.execute(sql, params)
+        except Exception:  # noqa: BLE001
+            failed.append(sql.split()[2])
+    return failed
+
+
 async def process_chapter(rt: AIRuntime, job: Job) -> None:
     paragraphs = await load_paragraphs(rt.d1, job)
     if not paragraphs:
@@ -796,6 +831,7 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     # failure never fails the chapter: the next chapter retries them.
     from app.services.ai import arcs
     try:
+        await arcs.forget_ending_at(rt.ai_db, job.novel_id, job.chapter_number)
         await arcs.build_ready(rt, job.novel_id, job.chapter_number)
     except Exception as e:  # noqa: BLE001  (budget too: the chapter itself is stored)
         arcs.logger.warning("story arcs not built", novel=job.novel_id,

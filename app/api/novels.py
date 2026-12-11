@@ -360,6 +360,12 @@ async def delete_novel(
             "DELETE FROM novels WHERE id = ? AND user_id = ?",
             [target_slug, user_id],
         )
+        # The book's AI rows (insights, arcs, search index, cached answers).
+        from app.core.d1_client import get_ai_db
+        from app.services.ai.insights import forget_novel
+        ai_failed = await forget_novel(get_ai_db(), target_slug)
+        if ai_failed:
+            logger.info("AI rows not deleted", novel=target_slug, tables=ai_failed)
 
         # Collect R2 keys that belonged to this novel and verify no other novel
         # in D1 references them before deleting from R2.

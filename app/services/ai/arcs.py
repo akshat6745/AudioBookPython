@@ -424,6 +424,16 @@ async def _build_saga(rt, novel_id: str, rng: tuple[int, int]) -> bool:
 MAX_COVER_CHAPTERS = 9    # chapter summaries after the last finished block
 
 
+async def forget_ending_at(ai_db, novel_id: str, chapter: int) -> None:
+    """A re-analysed chapter: drop the nodes and timeline lines that end at it,
+    so build_ready rebuilds them from the new summaries. Nodes ending later
+    keep their summary until their own last chapter is re-analysed: a
+    re-analysis pass, in order, rebuilds each node once (not once per chapter)."""
+    for table in ("story_nodes", "character_timeline"):
+        await ai_db.execute(f"DELETE FROM {table} WHERE novel_id = ? AND last_chapter = ?",
+                            [novel_id, chapter])
+
+
 async def cover(ai_db, novel_id: str, before: int, min_level: int = BLOCK,
                 budget_words: int = 0) -> list[dict]:
     """The story before chapter `before`, oldest first, each stretch told by the
