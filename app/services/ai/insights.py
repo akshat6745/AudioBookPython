@@ -72,10 +72,16 @@ def _single_quoted(paragraphs: list[str]) -> bool:
     return sum(1 for p in paragraphs if _SINGLE_OPEN.search(p)) > double
 
 
+# Mind-speech some books print in brackets ([I like her,] Dross said.): a
+# bracket of words ending in punctuation. Footnote marks ([1]) don't match.
+_BRACKET_SPEECH = re.compile(r"\[[^\]\d][^\]]*[,.!?…—-]\]")
+
+
 def quoted_paragraphs(paragraphs: list[str]) -> list[int]:
-    """Indexes of paragraphs holding dialogue: double quotes (or guillemets),
-    plus opening single quotes in a single-quoted chapter."""
-    double = [i for i, p in enumerate(paragraphs) if _QUOTE.search(p)]
+    """Indexes of paragraphs holding dialogue: double quotes (or guillemets)
+    or bracketed speech, plus opening single quotes in a single-quoted chapter."""
+    double = [i for i, p in enumerate(paragraphs)
+              if _QUOTE.search(p) or _BRACKET_SPEECH.search(p)]
     if _single_quoted(paragraphs):
         single = [i for i, p in enumerate(paragraphs) if _SINGLE_OPEN.search(p)]
         return sorted(set(double) | set(single))
@@ -130,6 +136,76 @@ def fill_speech_runs(speakers: dict[int, str], paragraphs: list[str]) -> dict[in
         best = max(names, key=lambda n: (names.count(n), -names.index(n)))
         for i in run:
             out.setdefault(i, best)
+    return out
+
+
+_OTHER_PERSON = {"mrs", "miss", "ms", "madame", "mme", "mademoiselle", "mlle", "lady", "dame",
+                 "old", "young", "elder", "younger", "junior", "jr", "senior", "sr", "widow",
+                 "father", "mother", "son", "daughter", "uncle", "aunt", "brother", "sister",
+                 "wife", "husband", "grandfather", "grandmother", "cousin", "nephew", "niece"}
+
+
+def canonical_speaker(name: str, cast: list[dict]) -> str:
+    """One name per character, so a renderer keeps one voice: an alias becomes
+    its character's name, and a name whose words all sit in exactly one longer
+    cast name becomes that name ("Yerin" -> "Yerin Arelius", "Lindon" -> "Wei
+    Shi Lindon"). Two longer candidates ("Weasley") leave it unchanged. The
+    cast itself isn't merged this way (Redmoon / Herald Redmoon stay apart)."""
+    low = name.lower()
+    for c in cast:
+        if low == c["name"].lower():
+            break
+        if low in {a.lower() for a in c.get("aliases", [])}:
+            return c["name"]
+    # Every word counts here, titles too: "Old Dantès" (the father) is not
+    # inside "Edmond Dantès".
+    if not _name_words(name):
+        return name
+    words = set(re.findall(r"[\w'’-]+", low))
+    longer = {}
+    for c in cast:
+        other = set(re.findall(r"[\w'’-]+", c["name"].lower()))
+        # "Mrs. Joe Gargery" is Joe's wife: a word naming another person
+        # (a woman's title, kin, old/young) is never added.
+        # Such a name still counts as a candidate: "Dantès" with "Edmond Dantès"
+        # and "Old Dantès" in the cast could be either, so it stays.
+        if c["name"].lower() != low and words < other:
+            longer[c["name"].lower()] = (c["name"], bool((other - words) & _OTHER_PERSON))
+    if len(longer) == 1:
+        full, other_person = next(iter(longer.values()))
+        return name if other_person else full
+    return name
+
+
+def bracket_speaker(speakers: dict[int, str], paragraphs: list[str]) -> dict[int, str]:
+    """Bracketed mind-speech belongs to one voice in a book (Cradle: Dross).
+    When every bracketed line the model attributed in this chapter has the
+    same speaker (at least two), the untagged bracketed lines get it too."""
+    marked = [i for i, p in enumerate(paragraphs)
+              if _BRACKET_SPEECH.search(p) and not _QUOTE.search(p)]
+    names = {speakers[i] for i in marked if i in speakers}
+    if len(names) != 1 or sum(1 for i in marked if i in speakers) < 2:
+        return speakers
+    who = names.pop()
+    return {**speakers, **{i: who for i in marked if i not in speakers}}
+
+
+NARRATOR = "Narrator"
+_SAY = ("said|asked|replied|whispered|shouted|muttered|called|answered|snapped|yelled|"
+        "murmured|added|cried|told|began|admitted|agreed|lied|repeated|insisted|"
+        "managed|croaked|breathed|demanded|offered|countered|protested")
+_FIRST_PERSON = re.compile(rf"\bI\s+(?:{_SAY})\b|\b(?:{_SAY})\s+I\b")
+_QUOTED_SPAN = re.compile(r"“[^”]*”?|\"[^\"]*\"?|«[^»]*»?|\[[^\]]*\]")
+
+
+def narrator_lines(speakers: dict[int, str], paragraphs: list[str]) -> dict[int, str]:
+    """First-person books: a dialogue line the model left blank whose
+    narration says "I said" (outside the quotes) is the narrator's, read in
+    the narrator's voice. Inside quotes ("I said no!") it proves nothing."""
+    out = dict(speakers)
+    for i in quoted_paragraphs(paragraphs):
+        if i not in out and _FIRST_PERSON.search(_QUOTED_SPAN.sub(" ", paragraphs[i])):
+            out[i] = NARRATOR
     return out
 
 
@@ -222,6 +298,28 @@ STORY_SYSTEM = (
     "that section. Do not split a section further. Without markers, give []."
 )
 
+# Optional, for audio rendering (studio): how each line is said. The
+# emotions are the studio's Drama 3 direction keys (book_queue.py TAG).
+EMOTIONS = ("neutral", "happy", "amused", "excited", "affectionate", "sad", "grief", "fear",
+            "anxious", "angry", "contempt", "sarcastic", "surprised", "confused", "determined",
+            "tender", "suspense", "solemn", "urgent")
+VOLUMES = ("whisper", "normal", "shout")
+DELIVERY_SYSTEM = (
+    "\nAlso give how each line is said: emotion (one of: " + ", ".join(EMOTIONS) + "), "
+    "intensity 1 (slight) to 3 (strong), volume whisper, normal or shout. Judge from the "
+    "spoken words and the narration around them ('she snapped', 'he whispered'). Most "
+    "lines are neutral or slight."
+)
+SPEAKER_DELIVERY_TOKENS = 25  # per line, on top of SPEAKER_TOKENS_PER_LINE
+
+CASTING_SYSTEM = (
+    "\n- gender and age, for casting voices: gender = male, female or unknown, from "
+    "pronouns and words in the text; age = child, young, adult, old or unknown. Never "
+    "guess from the name alone."
+)
+GENDERS = ("male", "female", "unknown")
+AGES = ("child", "young", "adult", "old", "unknown")
+
 SPEAKER_SYSTEM = (
     "You attribute dialogue in a novel. Each paragraph is shown as [index] text, "
     "sometimes after a (context: ...) line that is not itself to be attributed. "
@@ -270,6 +368,11 @@ def validate_story(out: dict, n_sections: int = 0) -> dict:
             "facts": [f for f in (_clean_str(x, 160) for x in (
                 c.get("facts") if isinstance(c.get("facts"), list) else [])) if f][:4],
         })
+        # Casting fields, when asked for (story_schema(casting=True)).
+        for key, allowed in (("gender", GENDERS), ("age", AGES)):
+            v = str(c.get(key) or "").lower()
+            if v in allowed:
+                characters[-1][key] = v
     moods = out.get("mood_tags")
     if not isinstance(moods, list):
         raise InvalidOutput("story: mood_tags is not a list")
@@ -310,7 +413,36 @@ def _sections(raw: Any, n: int) -> list[str] | None:
     return [_trim_words(_clean_str(by_n[k], 1000), SECTION_MAX_WORDS) for k in range(1, n + 1)]
 
 
-def validate_speakers(out: dict, allowed: set[int]) -> dict[int, str]:
+def speaker_schema(delivery: bool = False) -> dict:
+    if not delivery:
+        return SPEAKER_SCHEMA
+    schema = json.loads(json.dumps(SPEAKER_SCHEMA))
+    item = schema["properties"]["speakers"]["items"]
+    item["properties"].update({
+        "emotion": {"type": "string", "enum": list(EMOTIONS)},
+        "intensity": {"type": "integer", "minimum": 1, "maximum": 3},
+        "volume": {"type": "string", "enum": list(VOLUMES)}})
+    item["required"] = ["p", "name", "emotion", "intensity", "volume"]
+    return schema
+
+
+def delivery_of(item: dict) -> dict | None:
+    """{emotion, intensity 1-3, volume} from one speaker item, or None."""
+    emotion = str(item.get("emotion") or "").lower()
+    volume = str(item.get("volume") or "").lower()
+    try:
+        intensity = min(3, max(1, int(item.get("intensity"))))
+    except (TypeError, ValueError):
+        intensity = 1
+    if emotion not in EMOTIONS and volume not in VOLUMES:
+        return None
+    return {"emotion": emotion if emotion in EMOTIONS else "neutral",
+            "intensity": intensity, "volume": volume if volume in VOLUMES else "normal"}
+
+
+def validate_speakers(out: dict, allowed: set[int],
+                      delivery: dict[int, dict] | None = None) -> dict[int, str]:
+    """Speakers by paragraph; with a `delivery` dict, also fills it."""
     items = out.get("speakers")
     if not isinstance(items, list):
         raise InvalidOutput("speakers: not a list")
@@ -325,6 +457,10 @@ def validate_speakers(out: dict, allowed: set[int]) -> dict[int, str]:
         name = _clean_str(it.get("name"), 80)
         if p in allowed and name and name.lower() not in ("unknown", "narrator", "none"):
             speakers[p] = name
+        if delivery is not None and p in allowed:
+            d = delivery_of(it)
+            if d:
+                delivery[p] = d
     return speakers
 
 
@@ -590,6 +726,9 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
                     hit["_raw"].append(a)
             hit["role"] = hit.get("role") or c.get("role", "")
             hit["voice_hint"] = hit.get("voice_hint") or c.get("voice_hint", "")
+            for k in ("gender", "age"):       # casting fields: a known value wins
+                if hit.get(k) in (None, "", "unknown") and c.get(k) not in (None, "", "unknown"):
+                    hit[k] = c[k]
             for f in c.get("facts", []):
                 if f.lower() not in {x.lower() for x in hit["facts"]}:
                     hit["facts"].append(f)
@@ -707,18 +846,25 @@ load_paragraphs: Callable[[Any, Job], Awaitable[list[str]]] = _load_paragraphs
 
 # ── The job handler ───────────────────────────────────────────────────────────
 
-def story_schema(n_sections: int) -> dict:
+def story_schema(n_sections: int, casting: bool = False) -> dict:
     """STORY_SCHEMA allowing at most as many section summaries as the text has
     [Section n] markers (none without markers). A small model otherwise
     invents sections for an unmarked chapter and writes until max tokens."""
     schema = json.loads(json.dumps(STORY_SCHEMA))
     schema["properties"]["sections"]["maxItems"] = n_sections
+    if casting:
+        item = schema["properties"]["characters"]["items"]
+        item["properties"].update({"gender": {"type": "string", "enum": list(GENDERS)},
+                                   "age": {"type": "string", "enum": list(AGES)}})
+        item["required"] = [*item.get("required", []), "gender", "age"]
     return schema
 
 
-async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
+async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict],
+                        casting: bool = False) -> dict:
     """Summary, section summaries, characters and moods. Parts of a long
-    chapter run concurrently; parts are made of whole sections."""
+    chapter run concurrently; parts are made of whole sections. With
+    `casting` (audio rendering), characters also get gender and age."""
     words = sum(len(p.split()) for p in paragraphs)
     if words < MIN_STORY_WORDS:
         # A title page, contents list or part title: nothing to summarise, and
@@ -740,7 +886,8 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
         return f"{cast_line}\n\n{label}\n\n{text}"
 
     stories = await asyncio.gather(*(
-        _call_validated(rt, STORY_SYSTEM, prompt(n, part), story_schema(len(part) if len(part) > 1 else 0),
+        _call_validated(rt, STORY_SYSTEM + (CASTING_SYSTEM if casting else ""), prompt(n, part),
+                        story_schema(len(part) if len(part) > 1 else 0, casting),
                         STORY_MAX_TOKENS + 60 * len(part),
                         lambda out, k=len(part): validate_story(out, k if k > 1 else 0))
         for n, part in enumerate(parts, 1)
@@ -793,8 +940,11 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) 
 
 async def analyse_speakers(
     rt: AIRuntime, paragraphs: list[str], cast: list[dict], characters: list[dict],
+    delivery: dict[int, dict] | None = None,
 ) -> tuple[dict[int, str], int]:
     """Who speaks each quoted paragraph. Returns (speakers, parts that failed).
+    With a `delivery` dict (audio rendering), the same call also says how
+    each line is said and fills it: {paragraph: {emotion, intensity, volume}}.
 
     A part whose output stays invalid after the retry is skipped: missing
     speakers fall back to the default voice, which beats losing the chapter.
@@ -804,7 +954,10 @@ async def analyse_speakers(
     failed = 0
     if not quoted:
         return speakers, failed
-    speaker_cast = _cast_line(merge_characters([cast, characters]))
+    merged = merge_characters([cast, characters])
+    speaker_cast = _cast_line(merged)
+    system = SPEAKER_SYSTEM + (DELIVERY_SYSTEM if delivery is not None else "")
+    per_line = SPEAKER_TOKENS_PER_LINE + (SPEAKER_DELIVERY_TOKENS if delivery is not None else 0)
     blocks = []
     for i in quoted:
         ctx = ""
@@ -816,9 +969,9 @@ async def analyse_speakers(
         text = "\n\n".join(blocks[j] for j in part)
         try:
             speakers.update(await _call_validated(
-                rt, SPEAKER_SYSTEM, f"{speaker_cast}\n\n{text}", SPEAKER_SCHEMA,
-                min(1500, SPEAKER_TOKENS_PER_LINE * len(part) + 100),
-                lambda out, allowed=allowed: validate_speakers(out, allowed),
+                rt, system, f"{speaker_cast}\n\n{text}", speaker_schema(delivery is not None),
+                min(1500 if delivery is None else 2200, per_line * len(part) + 100),
+                lambda out, allowed=allowed: validate_speakers(out, allowed, delivery),
             ))
         except PermanentJobError:
             failed += 1
@@ -828,8 +981,10 @@ async def analyse_speakers(
     allowed = _known_names(cast) | _known_names(characters)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
                 if grounded(n, words)}
-    speakers = {i: n for i, n in speakers.items() if n}
-    return fill_speech_runs(speakers, paragraphs), failed
+    speakers = {i: canonical_speaker(n, merged) for i, n in speakers.items() if n}
+    speakers = bracket_speaker(fill_speech_runs(speakers, paragraphs), paragraphs)
+    speakers = narrator_lines(speakers, paragraphs)
+    return speakers, failed
 
 
 async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:

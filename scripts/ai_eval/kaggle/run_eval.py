@@ -16,7 +16,9 @@ no new chapter after it minus a drain margin), EVAL_DRY=1 (CPU dry run: prove
 the offline install, the model files and the data path with a fake model),
 EVAL_ARCS=1 (also build the summary pyramid and character timelines after every
 chapter, as process_chapter does: the shipped arcs.py and local_d1.py over a
-SQLite file, out/arcs.sqlite; needs arcs.py, local_d1.py and the sql files).
+SQLite file, out/arcs.sqlite; needs arcs.py, local_d1.py and the sql files),
+EVAL_STUDIO=1 (audio rendering extras: characters get gender and age, and each
+attributed line a delivery {emotion, intensity, volume}, stored as "delivery").
 
 Least GPU time: vLLM installs offline with uv from the wheels cache notebook
 (built on CPU) while the weights download from Hugging Face to local disk at
@@ -144,6 +146,7 @@ def load_insights():
 
 # ── Story arcs (EVAL_ARCS=1) ──────────────────────────────────────────────────
 ARCS = os.environ.get("EVAL_ARCS") == "1"
+STUDIO = os.environ.get("EVAL_STUDIO") == "1"
 ARCS_MOD = ARCS_DB = None
 
 
@@ -264,9 +267,14 @@ async def run_book(ins, rt, chapters, sink, skipped):
 
     async def finish(rec, paragraphs, cast, story, t):
         try:
-            speakers, failed = await ins.analyse_speakers(rt, paragraphs, cast, story["characters"])
+            delivery = {} if STUDIO else None
+            extra = {"delivery": delivery} if STUDIO else {}
+            speakers, failed = await ins.analyse_speakers(rt, paragraphs, cast, story["characters"],
+                                                          **extra)
             rec.update(speakers={str(k): v for k, v in sorted(speakers.items())},
                        speaker_parts_failed=failed)
+            if STUDIO:
+                rec["delivery"] = {str(k): v for k, v in sorted(delivery.items())}
         except Exception as e:
             rec.update(speakers={}, speaker_error=f"{type(e).__name__}: {e}"[:300])
         rec["seconds"] = round(time.time() - t, 1)
@@ -285,7 +293,8 @@ async def run_book(ins, rt, chapters, sink, skipped):
             # Wholly italic paragraphs labelled, as process_chapter does.
             mark = getattr(ins, "with_italic_marks", lambda p, _i: p)
             c["paragraphs"] = mark(c["paragraphs"], c.get("italic"))
-            story = await ins.analyse_story(rt, c["paragraphs"], cast)
+            story = await ins.analyse_story(rt, c["paragraphs"], cast,
+                                            **({"casting": True} if STUDIO else {}))
         except Exception as e:  # keep going; failures are part of the score
             rec.update(ok=False, error=f"{type(e).__name__}: {e}"[:300],
                        seconds=round(time.time() - t, 1))
@@ -724,6 +733,10 @@ def dry_run(ins, keys, books, install_seconds):
             if hasattr(ins, "story_schema"):   # per-part section caps, 0 included
                 for n in (0, 3):
                     compiler.compile_json_schema(json.dumps(ins.story_schema(n)))
+            if STUDIO:
+                compiler.compile_json_schema(json.dumps(ins.speaker_schema(True)))
+                for n in (0, 3):
+                    compiler.compile_json_schema(json.dumps(ins.story_schema(n, casting=True)))
             if ARCS:
                 for lvl in (1, 2, 3):
                     compiler.compile_json_schema(json.dumps(ARCS_MOD._summary_schema(lvl)))

@@ -152,7 +152,8 @@ def test_chapter_insights_are_stored(d1):
     # "Part1 Person" isn't in the chapter text, so it's dropped.
     assert names == ["Mara", "Tomas"]
     # Only quoted paragraphs, backend indexes, invalid entries dropped.
-    assert json.loads(row["speakers"]) == {"1": "Old Tomas", "3": "Mara"}
+    # "Old Tomas" is an alias of Tomas: stored under the character's name.
+    assert json.loads(row["speakers"]) == {"1": "Tomas", "3": "Mara"}
     assert json.loads(row["mood_tags"]) == ["rain", "city"]
     assert row["model"] == "fake-llama" and row["prompt_version"] == insights.PROMPT_VERSION
     assert d1.rows("SELECT units FROM ai_usage")[0]["units"] == 200  # story + speakers

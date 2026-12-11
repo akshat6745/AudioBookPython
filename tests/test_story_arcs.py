@@ -521,3 +521,66 @@ def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
     assert insights.speech_runs(paras) == [[0, 1]]
     got = insights.fill_speech_runs({0: "Villefort", 1: "Edmond Dantès"}, paras)
     assert got == {0: "Villefort", 1: "Edmond Dantès"}
+
+
+# ── Audio rendering (studio) ─────────────────────────────────────────────────
+
+def test_one_name_per_character_for_the_voice():
+    cast = [{"name": "Yerin Arelius", "aliases": []}, {"name": "Wei Shi Lindon", "aliases": ["Lindon"]},
+            {"name": "Ron Weasley", "aliases": []}, {"name": "Arthur Weasley", "aliases": []},
+            {"name": "Yerin", "aliases": []}]
+    assert insights.canonical_speaker("Yerin", cast) == "Yerin Arelius"
+    assert insights.canonical_speaker("Lindon", cast) == "Wei Shi Lindon"        # alias
+    assert insights.canonical_speaker("Weasley", cast) == "Weasley"              # two candidates
+    assert insights.canonical_speaker("Dross", cast) == "Dross"
+    # Monte Cristo: the father is not the son.
+    family = [{"name": "Edmond Dantès", "aliases": []}, {"name": "Old Dantès", "aliases": []}]
+    assert insights.canonical_speaker("Old Dantès", family) == "Old Dantès"
+    assert insights.canonical_speaker("Dantès", family) == "Dantès"
+    # Great Expectations: Joe is not Mrs. Joe; Lord Renoux is Renoux.
+    assert insights.canonical_speaker("Joe Gargery", [{"name": "Mrs. Joe Gargery"}]) == "Joe Gargery"
+    assert insights.canonical_speaker("Renoux", [{"name": "Lord Renoux"}]) == "Lord Renoux"
+
+
+def test_bracketed_mind_speech_is_dialogue_but_footnotes_are_not():
+    paras = ["[I like her,] Dross said. [Lots of eyes.]", "He read note [1] again.", "[sic]"]
+    assert insights.quoted_paragraphs(paras) == [0]
+
+
+def test_a_first_person_narrators_own_lines_get_the_narrator():
+    paras = ["“The bus broke down,” I said. “I walked the last two miles.”",
+             "“I said no!” he shouted.",                         # "I said" inside the quote
+             "“You're late,” said Mrs Hale.",
+             "“I didn't quit,” said I."]
+    got = insights.narrator_lines({2: "Mrs Hale"}, paras)
+    assert got == {0: "Narrator", 2: "Mrs Hale", 3: "Narrator"}
+
+
+def test_delivery_and_casting_fields_are_only_asked_for_when_wanted():
+    assert insights.speaker_schema() is insights.SPEAKER_SCHEMA
+    item = insights.speaker_schema(True)["properties"]["speakers"]["items"]
+    assert {"emotion", "intensity", "volume"} <= set(item["required"])
+    assert "gender" not in json.dumps(insights.story_schema(0))
+    assert "gender" in json.dumps(insights.story_schema(0, casting=True))
+    d = {}
+    out = {"speakers": [{"p": 2, "name": "Ines", "emotion": "angry", "intensity": 3, "volume": "shout"},
+                        {"p": 5, "name": "Rafael", "emotion": "weird", "intensity": 9, "volume": "normal"}]}
+    assert insights.validate_speakers(out, {2, 5}, d) == {2: "Ines", 5: "Rafael"}
+    assert d == {2: {"emotion": "angry", "intensity": 3, "volume": "shout"},
+                 5: {"emotion": "neutral", "intensity": 3, "volume": "normal"}}
+    story = insights.validate_story({"summary": "s", "mood_tags": [], "characters": [
+        {"name": "Ines", "gender": "female", "age": "young"}, {"name": "Bo", "gender": "x"}]})
+    assert story["characters"][0]["gender"] == "female" and "gender" not in story["characters"][1]
+    merged = insights.merge_characters([[{"name": "Ines", "gender": "unknown"}],
+                                        [{"name": "Ines", "gender": "female", "age": "young"}]])
+    assert merged[0]["gender"] == "female" and merged[0]["age"] == "young"
+
+
+def test_untagged_bracket_speech_gets_the_chapters_one_bracket_speaker():
+    paras = ["[Safe?] Dross whispered.", "[At about twenty percent.]", "“We’ll be safe,” Lindon said.",
+             "Dross shrugged. [The Dreadgod didn’t mention him.]", "[Or maybe it’s a trick.]"]
+    got = insights.bracket_speaker({0: "Dross", 2: "Lindon", 3: "Dross"}, paras)
+    assert got == {0: "Dross", 1: "Dross", 2: "Lindon", 3: "Dross", 4: "Dross"}
+    # Two bracket speakers, or only one attributed line: left alone.
+    assert insights.bracket_speaker({0: "Dross", 3: "Suriel"}, paras) == {0: "Dross", 3: "Suriel"}
+    assert insights.bracket_speaker({0: "Dross"}, paras) == {0: "Dross"}
