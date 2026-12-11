@@ -589,3 +589,18 @@ def test_untagged_bracket_speech_gets_the_chapters_one_bracket_speaker():
     # Two bracket speakers, or only one attributed line: left alone.
     assert insights.bracket_speaker({0: "Dross", 3: "Suriel"}, paras) == {0: "Dross", 3: "Suriel"}
     assert insights.bracket_speaker({0: "Dross"}, paras) == {0: "Dross"}
+
+
+def test_a_chapter_that_failed_for_good_does_not_block_its_block():
+    d1 = SqliteD1()
+    _book(d1, 12)
+    rt = jobs.AIRuntime(d1, PyramidProvider())
+    for n in [1, 2, 3, 4, 5, 6, 7, 8, 10, 11]:   # chapter 9 failed
+        _insight(d1, n)
+    d1.db.execute("INSERT INTO ai_jobs (novel_id, chapter_number, priority, status, attempts) "
+                  "VALUES ('book', 9, 0, 'failed', 3)")
+    d1.db.commit()
+    run(arcs.build_ready(rt, "book", 11))
+    assert (1, 1, 10) in _nodes(d1)
+    block = d1.rows("SELECT summary FROM story_nodes WHERE level = 1")[0]["summary"]
+    assert "Chapter 9" not in block

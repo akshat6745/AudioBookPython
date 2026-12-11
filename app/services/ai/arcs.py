@@ -261,10 +261,16 @@ async def _cell_chapters(d1, novel_id: str, chapter: int) -> list[dict]:
 
 
 async def _analysed(ai_db, novel_id: str, rng: tuple[int, int]) -> set[int]:
+    """Chapters of the range that are done: analysed, or failed for good (a
+    chapter the model can't analyse must not block its block and arc forever;
+    the node is told without it, like a front-matter page)."""
     rows = await ai_db.query(
         "SELECT chapter_number FROM chapter_insights WHERE novel_id = ? "
         "AND chapter_number BETWEEN ? AND ?", [novel_id, rng[0], rng[1]])
-    return {int(r["chapter_number"]) for r in rows}
+    failed = await ai_db.query(
+        "SELECT chapter_number FROM ai_jobs WHERE novel_id = ? AND status = 'failed' "
+        "AND chapter_number BETWEEN ? AND ?", [novel_id, rng[0], rng[1]])
+    return {int(r["chapter_number"]) for r in rows + failed}
 
 
 def _complete(rng: tuple[int, int], existing: set[int], analysed: set[int]) -> bool:
