@@ -628,6 +628,7 @@ async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict],
         [novel_id, pos.chapter])
     summaries, sections, groups = [], [], []
     first_seen: dict[str, int] = {}
+    fact_seen: dict[str, int] = {}   # fact -> the chapter that first stated it
     for r in rows:
         if r["chapter_number"] < pos.chapter:
             try:
@@ -639,6 +640,8 @@ async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict],
             groups.append(group)
             for c in group:
                 first_seen.setdefault(str(c.get("name", "")).lower(), r["chapter_number"])
+                for f in c.get("facts") or []:
+                    fact_seen.setdefault(str(f).lower(), r["chapter_number"])
             if r["is_story"]:
                 summaries.append({"chapter": r["chapter_number"], "summary": r["summary"]})
         else:
@@ -650,6 +653,7 @@ async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict],
     cast = merge_characters(groups)
     for c in cast:
         c["first_chapter"] = first_seen.get(c["name"].lower())
+        c["fact_chapters"] = [fact_seen.get(str(f).lower()) for f in c.get("facts", [])]
     return summaries[-SUMMARY_CHAPTERS:], sections, cast
 
 
@@ -761,9 +765,11 @@ def build_big_prompt(question: str, pos: Position, story: list[dict], sections: 
         if lines:
             parts.append(f"How {c['name']} has changed so far (oldest first):\n" + "\n".join(
                 f"- {_span(t, name)}: {t['text']}" for t in lines))
-        recent_facts = (c.get("facts") or [])[-BIG_FACTS:]
-        if recent_facts:
-            parts.append(f"Latest facts about {c['name']}: " + "; ".join(recent_facts))
+        facts = list(zip(c.get("fact_chapters") or [], c.get("facts") or []))
+        facts = sorted(facts, key=lambda x: x[0] or 0)[-BIG_FACTS:]
+        if facts:
+            parts.append(f"Latest facts about {c['name']} (oldest first):\n" + "\n".join(
+                f"- {name(ch)}: {f}" if ch else f"- {f}" for ch, f in facts))
     if story:
         label = "Story since then" if any(t for _, t in timelines) else "The story so far"
         parts.append(f"{label}, in order:\n" + "\n".join(
@@ -891,7 +897,8 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                        *(e["chapter_number"] for e in excerpts),
                        *(n["chapter_number"] for n in notes),
                        *(x for i in story for x in (i["first"], i["last"])),
-                       *(x for _, t in timelines for i in t for x in (i["first"], i["last"]))])
+                       *(x for _, t in timelines for i in t for x in (i["first"], i["last"])),
+                       *(x for c, _ in timelines for x in c.get("fact_chapters") or [] if x)])
     messages: list[dict] = []
     for turn in history[-HISTORY_TURNS:]:
         messages += [{"role": "user", "content": turn["question"][:MAX_QUESTION_CHARS]},

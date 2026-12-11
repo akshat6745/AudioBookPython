@@ -32,8 +32,9 @@ from app.services.ai.provider import InvalidOutput
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
 MIN_STORY_WORDS = 100  # shorter chapters are front matter: no model call
-PROMPT_VERSION = 6  # 2: story flag, grounding; 3: section summaries; 4: character facts;
-                    # 5: italic paragraphs marked; 6: facts from italic thoughts count
+PROMPT_VERSION = 7  # 2: story flag, grounding; 3: section summaries; 4: character facts;
+                    # 5: italic paragraphs marked; 6: facts from italic thoughts count;
+                    # 7: facts say what happened, not only who was involved
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -134,7 +135,8 @@ STORY_SYSTEM = (
     "voice_hint = a few words on how they would sound (age, gender, manner), or ''. "
     "facts = 0 to 4 short facts this text states about them, each naming the people "
     "involved: relationships ('Vin's half-brother'), what they did or had done to them "
-    "('beat Vin', 'escaped the Pits of Hathsin'), abilities shown. Only what this text "
+    "('beat Vin', 'escaped the Pits of Hathsin'), abilities shown. Each fact says what: "
+    "'Lindon taught her to read', never just 'was taught by Lindon'. Only what this text "
     "says; no guesses.\n"
     f"- mood_tags: 0 to 3 from exactly this list: {', '.join(MOODS)}.\n"
     "- story: false when this text is not part of the story itself: title page, "

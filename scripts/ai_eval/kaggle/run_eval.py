@@ -13,7 +13,10 @@ Env knobs: EVAL_MODELS (comma keys), EVAL_BOOKS (comma book slugs),
 EVAL_MAX_CHAPTERS (per book), EVAL_ANALYSIS_MIN (minutes of analysis, counted
 from when the model is serving), EVAL_TOTAL_MIN (hard cap from script start;
 no new chapter after it minus a drain margin), EVAL_DRY=1 (CPU dry run: prove
-the offline install, the model files and the data path with a fake model).
+the offline install, the model files and the data path with a fake model),
+EVAL_ARCS=1 (also build the summary pyramid and character timelines after every
+chapter, as process_chapter does: the shipped arcs.py and local_d1.py over a
+SQLite file, out/arcs.sqlite; needs arcs.py, local_d1.py and the sql files).
 
 Least GPU time: vLLM installs offline with uv from the wheels cache notebook
 (built on CPU) while the weights download from Hugging Face to local disk at
@@ -139,6 +142,67 @@ def load_insights():
     return mod
 
 
+# ── Story arcs (EVAL_ARCS=1) ──────────────────────────────────────────────────
+ARCS = os.environ.get("EVAL_ARCS") == "1"
+ARCS_MOD = ARCS_DB = None
+
+
+def load_arcs(ins, path):
+    """arcs.py and local_d1.py as shipped, over a SQLite file at `path` with the
+    app's schema (the sql files sit next to them in the dataset)."""
+    global ARCS_MOD, ARCS_DB
+    import pathlib
+    try:
+        import structlog  # noqa: F401
+    except ImportError:
+        log = types.ModuleType("structlog")
+
+        class _Quiet:
+            def __getattr__(self, _name):
+                return lambda *a, **k: None
+        log.get_logger = lambda *a, **k: _Quiet()
+        sys.modules["structlog"] = log
+    sys.modules["app.services.ai.insights"] = ins
+    mods = {}
+    for name in ("local_d1", "arcs"):
+        mod = types.ModuleType(name)
+        sys.modules[name] = mod
+        mod.__file__ = os.path.join(IN_DIR, f"{name}.py")
+        src = open(mod.__file__, encoding="utf-8").read()
+        exec(compile(src, mod.__file__, "exec"), mod.__dict__)
+        mods[name] = mod
+        if name == "local_d1":
+            mod.SQL_DIR = pathlib.Path(IN_DIR)
+    if os.path.exists(path):
+        os.remove(path)
+    ARCS_DB = mods["local_d1"].LocalD1Client(path)
+    ARCS_MOD = mods["arcs"]
+
+
+async def arcs_add_book(chapters):
+    for c in chapters:
+        words = c.get("word_count") or sum(len(p.split()) for p in c["paragraphs"])
+        await ARCS_DB.execute(
+            "INSERT OR REPLACE INTO chapters (id, novel_id, chapter_number, title, "
+            "r2_content_path, word_count) VALUES (?, ?, ?, ?, '', ?)",
+            [f"{c['book']}_ch_{c['chapter']}", c["book"], c["chapter"], c["chapter_title"], words])
+
+
+async def arcs_after_chapter(ins, rt, c, story):
+    """Store the chapter's insights, then arcs.build_ready, as process_chapter
+    does. Returns what was built."""
+    await ARCS_DB.execute(
+        "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
+        "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
+        "VALUES (?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
+        [c["book"], c["chapter"], story.get("summary") or "",
+         json.dumps(story.get("sections") or [], ensure_ascii=False),
+         json.dumps(story.get("characters") or [], ensure_ascii=False),
+         json.dumps(story.get("mood_tags") or []), int(story.get("story", True) is not False),
+         rt.provider.model, getattr(ins, "PROMPT_VERSION", None)])
+    return await ARCS_MOD.build_ready(rt, c["book"], c["chapter"])
+
+
 # ── Runtime that talks to the local vLLM server ──────────────────────────────
 
 class Runtime:
@@ -146,6 +210,9 @@ class Runtime:
         self.http, self.model = http, model
         self.calls = self.invalid = self.prompt_tokens = self.completion_tokens = 0
         self.latency = 0.0
+        # What arcs.py reads from AIRuntime (EVAL_ARCS=1).
+        self.d1 = self.ai_db = ARCS_DB
+        self.provider = types.SimpleNamespace(model=os.environ.get("EVAL_MODEL_LABEL", model))
 
     async def complete(self, system, user, schema, max_tokens):
         body = {
@@ -192,6 +259,8 @@ class Runtime:
 async def run_book(ins, rt, chapters, sink, skipped):
     cast_groups = []
     pending = []
+    if ARCS:
+        await arcs_add_book(chapters)
 
     async def finish(rec, paragraphs, cast, story, t):
         try:
@@ -224,6 +293,13 @@ async def run_book(ins, rt, chapters, sink, skipped):
             continue
         cast_groups.append(story["characters"])
         rec.update(ok=True, **story)
+        if ARCS:
+            ta = time.time()
+            try:
+                rec["arcs_built"] = await arcs_after_chapter(ins, rt, c, story)
+            except Exception as e:  # noqa: BLE001  (the chapter itself is kept)
+                rec["arcs_error"] = f"{type(e).__name__}: {e}"[:300]
+            rec["arcs_seconds"] = round(time.time() - ta, 1)
         if not story.get("story", True):  # front/back matter: no speaker call
             rec.update(speakers={}, seconds=round(time.time() - t, 1))
             sink.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -389,10 +465,18 @@ class FakeRuntime(Runtime):
         if "speakers" in props:
             idx = [int(m) for m in re.findall(r"^\[(\d+)\]", user, re.M)]
             return {"speakers": [{"p": i, "name": "Holmes"} for i in idx]}
+        if "characters" in props and "change" in props["characters"]["items"]["properties"]:
+            names = props["characters"]["items"]["properties"]["name"]["enum"]
+            return {"characters": [{"name": n, "change": f"{n} changed."} for n in names]}
         if "characters" in props:
             n = len(re.findall(r"^\[Section \d+\]$", user, re.M))
+            # The chapter's most frequent capitalised word: a name the
+            # spoiler guard keeps, with a grounded fact (timelines need one).
+            caps = re.findall(r"(?<=[a-z,;] )([A-Z][a-z]{3,})", user)
+            name = max(set(caps), key=caps.count) if caps else "Holmes"
             return {"summary": "Something happened.", "mood_tags": ["night"], "story": True,
-                    "characters": [{"name": "Holmes", "aliases": []}],
+                    "characters": [{"name": name, "aliases": [], "role": "someone",
+                                    "facts": [f"{name} did something"]}],
                     "sections": [f"Section {k} happened." for k in range(1, n + 1)]}
         return {"summary": "Combined."}
 
@@ -549,6 +633,9 @@ def main():
             json.dump(results, open(f"{OUT}/summary.json", "w"), indent=1)
         return
     ins = load_insights()
+    if ARCS:
+        os.makedirs(OUT, exist_ok=True)
+        load_arcs(ins, f"{OUT}/arcs.sqlite")
     rows = [json.loads(l) for l in open(os.path.join(IN_DIR, "chapters.jsonl"), encoding="utf-8")]
     want_books = [b for b in os.environ.get("EVAL_BOOKS", "").split(",") if b]
     cap = int(os.environ.get("EVAL_MAX_CHAPTERS", "0"))
@@ -637,13 +724,18 @@ def dry_run(ins, keys, books, install_seconds):
             if hasattr(ins, "story_schema"):   # per-part section caps, 0 included
                 for n in (0, 3):
                     compiler.compile_json_schema(json.dumps(ins.story_schema(n)))
+            if ARCS:
+                for lvl in (1, 2, 3):
+                    compiler.compile_json_schema(json.dumps(ARCS_MOD._summary_schema(lvl)))
+                compiler.compile_json_schema(json.dumps(ARCS_MOD._timeline_schema(["A", "B"])))
             report[k]["schemas_compile"] = "ok"
         except Exception as e:  # noqa: BLE001
             report[k]["schemas_compile"] = f"{type(e).__name__}: {e}"[:300]
             print("DRY RUN FAILED " + json.dumps(report), flush=True)
             sys.exit(1)
     rt = FakeRuntime()
-    small = {b: v[:2] for b, v in books.items()}
+    # With arcs, whole books, so blocks, arcs and timelines get built.
+    small = books if ARCS else {b: v[:2] for b, v in books.items()}
     skipped = {}
     with open(f"{OUT}/dry.jsonl", "w", encoding="utf-8") as sink:
         async def go():
@@ -651,6 +743,13 @@ def dry_run(ins, keys, books, install_seconds):
         asyncio.run(go())
     done = [json.loads(l) for l in open(f"{OUT}/dry.jsonl", encoding="utf-8")]
     report.update(chapters=len(done), ok=sum(r["ok"] for r in done), calls=rt.calls)
+    if ARCS:
+        report["arcs_errors"] = [r["arcs_error"] for r in done if r.get("arcs_error")][:3]
+        report["arcs_built"] = sum(len(r.get("arcs_built") or []) for r in done)
+        report["timeline_lines"] = ARCS_DB.rows("SELECT count(*) n FROM character_timeline")[0]["n"]
+        if report["arcs_errors"] or not report["arcs_built"] or not report["timeline_lines"]:
+            print("DRY RUN FAILED " + json.dumps(report), flush=True)
+            sys.exit(1)
     print("DRY RUN OK " + json.dumps(report), flush=True)
     json.dump(report, open(f"{OUT}/dry_report.json", "w"), indent=1)
 

@@ -243,6 +243,9 @@ def test_big_picture_questions_route_to_the_timeline(book):
     # The timeline tells chapters 1-20: the story is only told from chapter 21.
     assert "ARC-ONE" not in sent.replace("MARA-ARC-ONE", "")
     assert "Events of chapter 24." in sent
+    # The latest facts are told oldest first, each with the chapter that stated it.
+    facts = sent.split("Latest facts about Mara (oldest first):\n")[1].split("\n\n")[0]
+    assert facts.splitlines() == [f"- Chapter {n}: did thing {n}" for n in range(17, 25)]
 
 
 def test_needle_questions_still_use_search(book, monkeypatch):
