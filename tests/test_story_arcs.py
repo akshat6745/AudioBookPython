@@ -399,3 +399,18 @@ def test_needle_packet_at_chapter_3000_for_comparison(shadow_slave):
     sent = chat.calls[-1]["messages"][-1]["content"]
     print(f"\nneedle question at chapter 3000: {len(sent.split())} words")
     assert chat.calls[-1]["system"] == ask.SYSTEM
+
+
+@pytest.mark.parametrize("fact,vague", [
+    ("was taught by Lindon", True),
+    ("Was told by the Sage of Red Faith.", True),
+    ("was taught to read by Lindon", False),
+    ("Lindon taught her to read", False),
+    ("was beaten by Camon", False),
+    ("is being examined by the Sage of Red Faith", False),
+])
+def test_facts_that_only_say_who_are_dropped(fact, vague):
+    assert insights.fact_vague(fact) is vague
+    kept = insights.ground_characters([{"name": "Yerin", "facts": [fact]}],
+                                      {"lindon", "sage", "red", "faith", "camon", "was"})
+    assert (kept[0]["facts"] == []) is vague

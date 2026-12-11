@@ -365,9 +365,22 @@ def fact_grounded(fact: str, words: set[str]) -> bool:
     return True
 
 
+# "was taught by Lindon": a verb that needs a what (taught what? told what?)
+# with only who did it. Answers built on it overstate it ("Lindon was her
+# teacher"); the prompt asks for the what, but Qwen3-30B still wrote this one.
+_VAGUE_FACT = re.compile(
+    r"^(?:was|were|is|has been|had been|got)\s+(?:taught|trained|told|shown|given|asked|"
+    r"offered|promised|sent|ordered|instructed|helped)\s+by\s+[\w' .-]+\.?$", re.I)
+
+
+def fact_vague(fact: str) -> bool:
+    return bool(_VAGUE_FACT.match(fact.strip()))
+
+
 def ground_characters(characters: list[dict], words: set[str]) -> list[dict]:
-    """Drop ungrounded facts; keep the character."""
-    return [{**c, "facts": [f for f in c.get("facts", []) if fact_grounded(f, words)]}
+    """Drop ungrounded and vague facts; keep the character."""
+    return [{**c, "facts": [f for f in c.get("facts", [])
+                            if fact_grounded(f, words) and not fact_vague(f)]}
             for c in characters]
 
 
