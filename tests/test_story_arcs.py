@@ -483,3 +483,41 @@ def test_forgetting_a_book_where_the_ai_tables_dont_exist_only_reports_them():
         async def execute(self, sql, params=None):
             raise RuntimeError("no such table")
     assert len(run(insights.forget_novel(NoTables(), "book"))) == len(insights.NOVEL_TABLES) + 1
+
+
+SPEECH = [
+    "“I went down to the harbour,” said Holmes. “There I saw a man with a limp, and",   # 0 open
+    "“he was carrying a parcel. ‘Leave it,’ he told the boy. I followed him",          # 1 open (nested ‘’)
+    "“as far as the inn. That is all.”",                                               # 2 closes
+    "“And then?” asked Watson.",                                                       # 3 own line
+    "Holmes lit his pipe.",                                                            # 4 narration
+    "“Nothing more,” he said.",                                                        # 5
+]
+
+
+def test_a_speech_over_several_paragraphs_is_one_run():
+    assert insights.speech_runs(SPEECH) == [[0, 1, 2]]
+    straight = ['"It began at dawn,', '"and ended at dusk."', '"Well?" said Ann.']
+    assert insights.speech_runs(straight) == [[0, 1]]
+    british = ["‘It was late,’ said Aoife. ‘We walked home and", "‘the Hendersons’ dog followed us.’",
+               "‘Did it?’", "‘It did,’ she said."]
+    assert insights.speech_runs(british) == [[0, 1]]
+    italic = ["“The letter said: come at once, and", "(italic) “bring the papers.”"]
+    assert insights.speech_runs(italic) == [[0, 1]]
+    assert insights.speech_runs(["“Closed,” he said.", "“Another,” she said."]) == []
+
+
+def test_lines_left_blank_inside_a_speech_take_its_speaker():
+    got = insights.fill_speech_runs({0: "Holmes", 3: "Watson", 5: "Holmes"}, SPEECH)
+    assert got == {0: "Holmes", 1: "Holmes", 2: "Holmes", 3: "Watson", 5: "Holmes"}
+    # The tag can come late in the speech too.
+    assert insights.fill_speech_runs({2: "Holmes"}, SPEECH)[0] == "Holmes"
+
+
+def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
+    # Monte Cristo ch 9: Villefort's speech lacks its closing quote in the book.
+    paras = ["“Ah,” said Villefort, “go and rejoin your friends.",
+             "“I am free, then, sir?” cried Dantès joyfully."]
+    assert insights.speech_runs(paras) == [[0, 1]]
+    got = insights.fill_speech_runs({0: "Villefort", 1: "Edmond Dantès"}, paras)
+    assert got == {0: "Villefort", 1: "Edmond Dantès"}

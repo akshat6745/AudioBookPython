@@ -64,16 +64,73 @@ _QUOTE = re.compile(r'["“”«»]')
 _SINGLE_OPEN = re.compile(r"(?:^|[\s(\[—–-])[‘'](?=\w)")
 
 
+def _single_quoted(paragraphs: list[str]) -> bool:
+    """British style (‘Well,’ she said): opening single quotes outnumber
+    double-quoted paragraphs. Otherwise single quotes are nested or scare
+    quotes (‘tch’)."""
+    double = sum(1 for p in paragraphs if _QUOTE.search(p))
+    return sum(1 for p in paragraphs if _SINGLE_OPEN.search(p)) > double
+
+
 def quoted_paragraphs(paragraphs: list[str]) -> list[int]:
-    """Indexes of paragraphs holding dialogue. Double quotes (or guillemets)
-    normally; a chapter printed with single quotes (British style: ‘Well,’ she
-    said) uses its opening single quotes when they outnumber double-quoted
-    paragraphs. Otherwise single quotes are nested or scare quotes (‘tch’)."""
+    """Indexes of paragraphs holding dialogue: double quotes (or guillemets),
+    plus opening single quotes in a single-quoted chapter."""
     double = [i for i, p in enumerate(paragraphs) if _QUOTE.search(p)]
-    single = [i for i, p in enumerate(paragraphs) if _SINGLE_OPEN.search(p)]
-    if len(single) > len(double):
+    if _single_quoted(paragraphs):
+        single = [i for i, p in enumerate(paragraphs) if _SINGLE_OPEN.search(p)]
         return sorted(set(double) | set(single))
     return double
+
+
+_OPENS = re.compile(r"^\s*(?:\(italic\)\s*)?[“\"«]")
+_OPENS_SINGLE = re.compile(r"^\s*(?:\(italic\)\s*)?[‘']")
+_CLOSING_SINGLE = re.compile(r"[’'](?![A-Za-z])")
+
+
+def _left_open(p: str, single: bool) -> bool:
+    """The paragraph ends inside a quotation: its last quote mark opens one."""
+    if single:
+        opens = [m.start() for m in re.finditer(r"(?:^|(?<=[\s(\[—–-]))[‘'](?=\w)", p)]
+        closes = [m.start() for m in _CLOSING_SINGLE.finditer(p)]
+        return bool(opens) and opens[-1] > max(closes, default=-1)
+    marks = re.findall(r"[“”\"«»]", p)
+    if not marks:
+        return False
+    if all(m == '"' for m in marks):
+        return len(marks) % 2 == 1
+    return marks[-1] in "“«"
+
+
+def speech_runs(paragraphs: list[str]) -> list[list[int]]:
+    """One speech over several paragraphs: by convention each paragraph opens
+    a quotation and only the last one closes it. Returns runs of 2+ indexes."""
+    single = _single_quoted(paragraphs)
+    opens = _OPENS_SINGLE if single else _OPENS
+    runs: list[list[int]] = []
+    for i in range(len(paragraphs) - 1):
+        if _left_open(paragraphs[i], single) and opens.search(paragraphs[i + 1]):
+            if runs and runs[-1][-1] == i:
+                runs[-1].append(i + 1)
+            else:
+                runs.append([i, i + 1])
+    return runs
+
+
+def fill_speech_runs(speakers: dict[int, str], paragraphs: list[str]) -> dict[int, str]:
+    """A paragraph left without a speaker inside a multi-paragraph speech gets
+    the speech's speaker (its most frequent, earliest on a tie). A speaker the
+    model gave is never replaced: a missing closing quote in the book (Monte
+    Cristo: Villefort's speech, then "cried Dantès") would otherwise move the
+    next speaker's line to the wrong voice."""
+    out = dict(speakers)
+    for run in speech_runs(paragraphs):
+        names = [speakers[i] for i in run if speakers.get(i)]
+        if not names:
+            continue
+        best = max(names, key=lambda n: (names.count(n), -names.index(n)))
+        for i in run:
+            out.setdefault(i, best)
+    return out
 
 
 # ── Schemas (sent to the model's JSON mode and enforced here) ────────────────
@@ -771,7 +828,8 @@ async def analyse_speakers(
     allowed = _known_names(cast) | _known_names(characters)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
                 if grounded(n, words)}
-    return {i: n for i, n in speakers.items() if n}, failed
+    speakers = {i: n for i, n in speakers.items() if n}
+    return fill_speech_runs(speakers, paragraphs), failed
 
 
 async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
