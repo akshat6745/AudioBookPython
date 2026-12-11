@@ -28,6 +28,8 @@ def apply_schema(db: sqlite3.Connection) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(chapter_insights)")}
     if "sections" not in cols:  # local files made before section summaries
         db.execute("ALTER TABLE chapter_insights ADD COLUMN sections TEXT NOT NULL DEFAULT '[]'")
+    if "delivery" not in cols:  # local files made before per-line delivery
+        db.execute("ALTER TABLE chapter_insights ADD COLUMN delivery TEXT NOT NULL DEFAULT '{}'")
     db.commit()
 
 

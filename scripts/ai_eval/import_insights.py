@@ -126,12 +126,13 @@ async def import_run(d1, run_dir: str, read_paragraphs, label: str | None = None
                         for x in rec.get("sections") or []]
             await ai_db.execute(
                 "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
-                "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "sections, characters, speakers, delivery, mood_tags, is_story, model, "
+                "prompt_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [novel_id, chapter_at, rec.get("summary") or "",
                  json.dumps(sections, ensure_ascii=False),
                  json.dumps(characters, ensure_ascii=False),
                  json.dumps(speakers, ensure_ascii=False),
+                 json.dumps({str(int(k) + shift): v for k, v in (rec.get("delivery") or {}).items()}),
                  json.dumps(rec.get("mood_tags") or []),
                  int(rec.get("story", True) is not False), label,
                  rec.get("prompt_version") or (3 if "sections" in rec else 2)],

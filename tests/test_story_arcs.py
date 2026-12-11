@@ -318,7 +318,7 @@ def test_analysis_never_stores_a_name_the_chapter_does_not_use():
         model = "fake"
 
         async def complete(self, system, user, schema, max_tokens):
-            if system == insights.SPEAKER_SYSTEM:
+            if system.startswith(insights.SPEAKER_SYSTEM):
                 return {"speakers": [{"p": 1, "name": "Bertha Mason"}]}, Usage(self.name, 1)
             return {"summary": "A stranger called Mason arrived.", "mood_tags": [], "story": True,
                     "sections": [], "characters": [
@@ -559,15 +559,20 @@ def test_a_first_person_narrators_own_lines_get_the_narrator():
 def test_delivery_and_casting_fields_are_only_asked_for_when_wanted():
     assert insights.speaker_schema() is insights.SPEAKER_SCHEMA
     item = insights.speaker_schema(True)["properties"]["speakers"]["items"]
-    assert {"emotion", "intensity", "volume"} <= set(item["required"])
+    assert "tone" in item["required"] and "angry 3 shout" in item["properties"]["tone"]["enum"]
+    assert "neutral 2" not in insights.TONES and "neutral whisper" in insights.TONES
     assert "gender" not in json.dumps(insights.story_schema(0))
     assert "gender" in json.dumps(insights.story_schema(0, casting=True))
     d = {}
-    out = {"speakers": [{"p": 2, "name": "Ines", "emotion": "angry", "intensity": 3, "volume": "shout"},
-                        {"p": 5, "name": "Rafael", "emotion": "weird", "intensity": 9, "volume": "normal"}]}
-    assert insights.validate_speakers(out, {2, 5}, d) == {2: "Ines", 5: "Rafael"}
+    out = {"speakers": [{"p": 2, "name": "Ines", "tone": "angry 3 shout"},
+                        {"p": 4, "name": "Ines", "tone": "fear whisper"},
+                        {"p": 5, "name": "Rafael", "tone": "weird"},
+                        {"p": 6, "name": "Rafael", "tone": "neutral"}]}
+    assert insights.validate_speakers(out, {2, 4, 5, 6}, d) == {
+        2: "Ines", 4: "Ines", 5: "Rafael", 6: "Rafael"}
     assert d == {2: {"emotion": "angry", "intensity": 3, "volume": "shout"},
-                 5: {"emotion": "neutral", "intensity": 3, "volume": "normal"}}
+                 4: {"emotion": "fear", "intensity": 1, "volume": "whisper"},
+                 6: {"emotion": "neutral", "intensity": 1, "volume": "normal"}}
     story = insights.validate_story({"summary": "s", "mood_tags": [], "characters": [
         {"name": "Ines", "gender": "female", "age": "young"}, {"name": "Bo", "gender": "x"}]})
     assert story["characters"][0]["gender"] == "female" and "gender" not in story["characters"][1]

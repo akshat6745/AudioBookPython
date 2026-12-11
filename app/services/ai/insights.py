@@ -32,9 +32,10 @@ from app.services.ai.provider import InvalidOutput
 # Bump on every prompt or schema change; stored with each row so old rows can
 # be found and regenerated.
 MIN_STORY_WORDS = 100  # shorter chapters are front matter: no model call
-PROMPT_VERSION = 7  # 2: story flag, grounding; 3: section summaries; 4: character facts;
+PROMPT_VERSION = 8  # 2: story flag, grounding; 3: section summaries; 4: character facts;
                     # 5: italic paragraphs marked; 6: facts from italic thoughts count;
-                    # 7: facts say what happened, not only who was involved
+                    # 7: facts say what happened, not only who was involved;
+                    # 8: gender/age per character, per-line tone (voice studio)
 
 MOODS = (
     "rain", "storm", "city", "tavern", "forest", "sea",
@@ -304,13 +305,19 @@ EMOTIONS = ("neutral", "happy", "amused", "excited", "affectionate", "sad", "gri
             "anxious", "angry", "contempt", "sarcastic", "surprised", "confused", "determined",
             "tender", "suspense", "solemn", "urgent")
 VOLUMES = ("whisper", "normal", "shout")
+# One short field per line, so delivery costs ~5 output tokens, not ~18 for
+# three JSON fields: "<emotion>[ 2|3][ whisper|shout]", e.g. "neutral",
+# "angry 3 shout", "fear whisper". Intensity 1 and normal volume are implied.
+TONES = tuple(f"{e}{n}{v}" for e in EMOTIONS for n in ("", " 2", " 3")
+              for v in ("", " whisper", " shout") if not (e == "neutral" and n))
 DELIVERY_SYSTEM = (
-    "\nAlso give how each line is said: emotion (one of: " + ", ".join(EMOTIONS) + "), "
-    "intensity 1 (slight) to 3 (strong), volume whisper, normal or shout. Judge from the "
-    "spoken words and the narration around them ('she snapped', 'he whispered'). Most "
-    "lines are neutral or slight."
+    "\nAlso give tone = how the line is said: an emotion (" + ", ".join(EMOTIONS) + "), "
+    "then 2 or 3 if it is strong (nothing if slight), then whisper or shout if the volume "
+    "is not normal. Examples: neutral; angry 3 shout; fear whisper; amused 2. Judge from "
+    "the spoken words and the narration around them ('she snapped', 'he whispered'). "
+    "Most lines are neutral."
 )
-SPEAKER_DELIVERY_TOKENS = 25  # per line, on top of SPEAKER_TOKENS_PER_LINE
+SPEAKER_DELIVERY_TOKENS = 8  # per line, on top of SPEAKER_TOKENS_PER_LINE
 
 CASTING_SYSTEM = (
     "\n- gender and age, for casting voices: gender = male, female or unknown, from "
@@ -418,26 +425,20 @@ def speaker_schema(delivery: bool = False) -> dict:
         return SPEAKER_SCHEMA
     schema = json.loads(json.dumps(SPEAKER_SCHEMA))
     item = schema["properties"]["speakers"]["items"]
-    item["properties"].update({
-        "emotion": {"type": "string", "enum": list(EMOTIONS)},
-        "intensity": {"type": "integer", "minimum": 1, "maximum": 3},
-        "volume": {"type": "string", "enum": list(VOLUMES)}})
-    item["required"] = ["p", "name", "emotion", "intensity", "volume"]
+    item["properties"]["tone"] = {"type": "string", "enum": list(TONES)}
+    item["required"] = ["p", "name", "tone"]
     return schema
 
 
 def delivery_of(item: dict) -> dict | None:
-    """{emotion, intensity 1-3, volume} from one speaker item, or None."""
-    emotion = str(item.get("emotion") or "").lower()
-    volume = str(item.get("volume") or "").lower()
-    try:
-        intensity = min(3, max(1, int(item.get("intensity"))))
-    except (TypeError, ValueError):
-        intensity = 1
-    if emotion not in EMOTIONS and volume not in VOLUMES:
+    """{emotion, intensity 1-3, volume} from one speaker item's tone, or None."""
+    words = str(item.get("tone") or "").lower().split()
+    if not words or words[0] not in EMOTIONS:
         return None
-    return {"emotion": emotion if emotion in EMOTIONS else "neutral",
-            "intensity": intensity, "volume": volume if volume in VOLUMES else "normal"}
+    rest = words[1:]
+    intensity = int(rest.pop(0)) if rest and rest[0] in ("2", "3") else 1
+    volume = rest[0] if rest and rest[0] in VOLUMES else "normal"
+    return {"emotion": words[0], "intensity": intensity, "volume": volume}
 
 
 def validate_speakers(out: dict, allowed: set[int],
@@ -988,11 +989,14 @@ async def analyse_speakers(
 
 
 async def analyse(rt: AIRuntime, paragraphs: list[str], cast: list[dict]) -> dict:
-    story = await analyse_story(rt, paragraphs, cast)
+    """Everything in one pass: the app's insights and the voice studio's
+    casting (gender, age) and per-line delivery."""
+    story = await analyse_story(rt, paragraphs, cast, casting=True)
     speakers: dict[int, str] = {}
+    delivery: dict[int, dict] = {}
     if story["story"]:
-        speakers, _ = await analyse_speakers(rt, paragraphs, cast, story["characters"])
-    return {**story, "speakers": speakers}
+        speakers, _ = await analyse_speakers(rt, paragraphs, cast, story["characters"], delivery)
+    return {**story, "speakers": speakers, "delivery": delivery}
 
 
 # Every AI table holding rows of one book (ai_answers keys start "<novel_id>:").
@@ -1025,14 +1029,15 @@ async def process_chapter(rt: AIRuntime, job: Job) -> None:
     result = await analyse(rt, paragraphs, cast)
     await rt.ai_db.execute(
         "INSERT OR REPLACE INTO chapter_insights (novel_id, chapter_number, summary, "
-        "sections, characters, speakers, mood_tags, is_story, model, prompt_version) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "sections, characters, speakers, delivery, mood_tags, is_story, model, prompt_version) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             job.novel_id, job.chapter_number, result["summary"],
             json.dumps(result.get("sections") or [], ensure_ascii=False),
             json.dumps(result["characters"], ensure_ascii=False),
             json.dumps({str(k): v for k, v in sorted(result["speakers"].items())},
                        ensure_ascii=False),
+            json.dumps({str(k): v for k, v in sorted((result.get("delivery") or {}).items())}),
             json.dumps(result["mood_tags"]), int(result["story"]),
             rt.provider.model, PROMPT_VERSION,
         ],

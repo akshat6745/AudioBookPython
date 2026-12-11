@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS chapter_insights (
     sections        TEXT NOT NULL DEFAULT '[]',  -- JSON [{end: last paragraph index, summary}] in order
     characters      TEXT NOT NULL,      -- JSON [{name, aliases[], role, voice_hint}]
     speakers        TEXT NOT NULL,      -- JSON {paragraph_index: name}
+    delivery        TEXT NOT NULL DEFAULT '{}',  -- JSON {paragraph_index: {emotion, intensity 1-3, volume}}
     mood_tags       TEXT NOT NULL,      -- JSON, from the fixed list of 12
     is_story        INTEGER NOT NULL DEFAULT 1,  -- 0 = front/back matter: no recap, no speakers
     model           TEXT NOT NULL,

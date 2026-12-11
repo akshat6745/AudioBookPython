@@ -17,8 +17,8 @@ the offline install, the model files and the data path with a fake model),
 EVAL_ARCS=1 (also build the summary pyramid and character timelines after every
 chapter, as process_chapter does: the shipped arcs.py and local_d1.py over a
 SQLite file, out/arcs.sqlite; needs arcs.py, local_d1.py and the sql files),
-EVAL_STUDIO=1 (audio rendering extras: characters get gender and age, and each
-attributed line a delivery {emotion, intensity, volume}, stored as "delivery").
+EVAL_STUDIO=0 (skip the voice studio fields that are on by default: gender and
+age per character, and each attributed line's delivery, stored as "delivery").
 
 Least GPU time: vLLM installs offline with uv from the wheels cache notebook
 (built on CPU) while the weights download from Hugging Face to local disk at
@@ -146,7 +146,8 @@ def load_insights():
 
 # ── Story arcs (EVAL_ARCS=1) ──────────────────────────────────────────────────
 ARCS = os.environ.get("EVAL_ARCS") == "1"
-STUDIO = os.environ.get("EVAL_STUDIO") == "1"
+# Voice studio fields (gender/age, per-line delivery): on unless EVAL_STUDIO=0.
+STUDIO = os.environ.get("EVAL_STUDIO", "1") == "1"
 ARCS_MOD = ARCS_DB = None
 
 

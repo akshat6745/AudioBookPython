@@ -33,6 +33,10 @@ from app.api.deps import AuthenticatedUser  # noqa: E402
 from app.core.settings import settings  # noqa: E402
 from app.models.schemas import UserProgressRequest  # noqa: E402
 from app.services.ai import insights, jobs  # noqa: E402
+
+# Every analysis carries the voice studio's casting and delivery requests.
+STORY_FULL = insights.STORY_SYSTEM + insights.CASTING_SYSTEM
+SPEAKER_FULL = insights.SPEAKER_SYSTEM + insights.DELIVERY_SYSTEM
 from app.services.ai.provider import WORKERS_AI, Usage  # noqa: E402
 
 CHAPTER = [
@@ -61,7 +65,7 @@ class ScriptedProvider:
         if self.invalid_left:
             self.invalid_left -= 1
             return {"nonsense": True}, usage
-        if system == insights.SPEAKER_SYSTEM:
+        if system == SPEAKER_FULL:
             idx = [int(i) for i in re.findall(r"^\[(\d+)\]", user, re.M)]
             names = ["Old Tomas", "Mara"]
             out = [{"p": i, "name": names[n % 2]} for n, i in enumerate(idx)]
@@ -162,7 +166,7 @@ def test_chapter_insights_are_stored(d1):
 def test_speaker_pass_sends_only_quoted_paragraphs_with_context(d1):
     p = ScriptedProvider()
     _process(d1, p, 1)
-    speaker_call = next(c for c in p.calls if c["system"] == insights.SPEAKER_SYSTEM)
+    speaker_call = next(c for c in p.calls if c["system"] == SPEAKER_FULL)
     assert "[1]" in speaker_call["user"] and "[3]" in speaker_call["user"]
     assert "[0]" not in speaker_call["user"] and "[4]" not in speaker_call["user"]
     assert "Somewhere a bell" not in speaker_call["user"]
@@ -173,7 +177,7 @@ def test_no_speaker_call_without_dialogue(d1, _setup):
     _setup[("book", 1)] = ["No one speaks here.", "Still nobody."]
     p = ScriptedProvider()
     _process(d1, p, 1)
-    assert [c["system"] for c in p.calls] == [insights.STORY_SYSTEM]
+    assert [c["system"] for c in p.calls] == [STORY_FULL]
     assert json.loads(_row(d1, 1)["speakers"]) == {}
 
 
@@ -188,7 +192,7 @@ def test_long_chapter_is_split_and_summaries_combined(d1, _setup, monkeypatch):
     p = ScriptedProvider()
     _process(d1, p, 1)
     systems = [c["system"] for c in p.calls]
-    assert systems.count(insights.STORY_SYSTEM) == 3
+    assert systems.count(STORY_FULL) == 3
     assert systems.count(insights.SUMMARY_SYSTEM) == 1
     row = _row(d1, 1)
     assert row["summary"] == "Combined summary."
@@ -204,16 +208,17 @@ def test_dialogue_heavy_chapter_is_split_so_speaker_json_fits(d1, _setup, monkey
     _setup[("book", 1)] = [f'"Line {i}," Mara said to Old Tomas.' for i in range(7)]
     p = ScriptedProvider()
     assert _process(d1, p, 1) == "done"
-    calls = [c for c in p.calls if c["system"] == insights.SPEAKER_SYSTEM]
+    calls = [c for c in p.calls if c["system"] == SPEAKER_FULL]
     assert [c["user"].count("\n[") + c["user"].startswith("[") for c in calls] == [3, 3, 1]
     assert [c["max_tokens"] for c in calls] == [
-        insights.SPEAKER_TOKENS_PER_LINE * n + 100 for n in (3, 3, 1)]
+        (insights.SPEAKER_TOKENS_PER_LINE + insights.SPEAKER_DELIVERY_TOKENS) * n + 100
+        for n in (3, 3, 1)]
     assert len(json.loads(_row(d1, 1)["speakers"])) == 7
 
 
 class _BadSpeakers(ScriptedProvider):
     async def complete(self, system, user, schema, max_tokens):
-        if system == insights.SPEAKER_SYSTEM:
+        if system == SPEAKER_FULL:
             self.calls.append({"system": system, "user": user, "max_tokens": max_tokens})
             return {"nonsense": True}, Usage(self.name, 100)  # e.g. truncated JSON
         return await super().complete(system, user, schema, max_tokens)
@@ -231,11 +236,11 @@ class _Leaky(ScriptedProvider):
 
     async def complete(self, system, user, schema, max_tokens):
         out, usage = await super().complete(system, user, schema, max_tokens)
-        if system == insights.STORY_SYSTEM:
+        if system == STORY_FULL:
             out["characters"] += [{"name": "Irene Adler", "aliases": []},
                                   {"name": "The narrator", "aliases": []},
                                   {"name": "The guard", "aliases": []}]
-        if system == insights.SPEAKER_SYSTEM:
+        if system == SPEAKER_FULL:
             out["speakers"] = [{"p": 1, "name": "Irene Adler"}, {"p": 3, "name": "Mara"}]
         return out, usage
 
@@ -252,7 +257,7 @@ def test_characters_and_speakers_must_appear_in_the_chapter_text(d1):
 class _FrontMatter(ScriptedProvider):
     async def complete(self, system, user, schema, max_tokens):
         out, usage = await super().complete(system, user, schema, max_tokens)
-        if system == insights.STORY_SYSTEM:
+        if system == STORY_FULL:
             out["story"] = False
         return out, usage
 
@@ -260,7 +265,7 @@ class _FrontMatter(ScriptedProvider):
 def test_front_matter_gets_no_speaker_call_and_is_flagged(d1):
     p = _FrontMatter()
     assert _process(d1, p, 1) == "done"
-    assert [c["system"] for c in p.calls] == [insights.STORY_SYSTEM]
+    assert [c["system"] for c in p.calls] == [STORY_FULL]
     row = _row(d1, 1)
     assert row["is_story"] == 0
     assert json.loads(row["characters"]) == [] and json.loads(row["speakers"]) == {}
@@ -271,9 +276,9 @@ def test_known_cast_from_earlier_chapters_is_in_the_prompt(d1):
     _process(d1, p, 1)
     p2 = ScriptedProvider()
     _process(d1, p2, 2)
-    story = next(c for c in p2.calls if c["system"] == insights.STORY_SYSTEM)
+    story = next(c for c in p2.calls if c["system"] == STORY_FULL)
     assert "Known cast: Mara; Tomas (also Old Tomas)" in story["user"]
-    first = next(c for c in p.calls if c["system"] == insights.STORY_SYSTEM)
+    first = next(c for c in p.calls if c["system"] == STORY_FULL)
     assert "Known cast: (none yet)" in first["user"]
 
 
