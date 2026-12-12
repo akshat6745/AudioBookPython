@@ -55,7 +55,7 @@ def _get(url, token, accept=None, dest=None, tries=5):
 
 
 def fetch(dest, threads=8):
-    """Download every layer in parallel, unpack them in order. Idempotent."""
+    """Download every layer in parallel, unpacking in order as they land. Idempotent."""
     root = os.path.join(dest, "root")
     if os.path.exists(os.path.join(dest, "DONE")):
         return root
@@ -71,42 +71,71 @@ def fetch(dest, threads=8):
     os.makedirs(os.path.join(dest, "blobs"), exist_ok=True)
     paths = [os.path.join(dest, "blobs", f"{i:03d}.tgz") for i in range(len(layers))]
 
+    done = [cf.Future() for _ in layers]
+
     def dl(i):
-        if not os.path.exists(paths[i]):
-            _get(f"https://ghcr.io/v2/{IMAGE}/blobs/{layers[i]['digest']}", tok, dest=paths[i])
-        return i
+        try:
+            if not os.path.exists(paths[i]):
+                _get(f"https://ghcr.io/v2/{IMAGE}/blobs/{layers[i]['digest']}", tok, dest=paths[i])
+            done[i].set_result(time.time())
+        except BaseException as e:  # noqa: BLE001  (surfaces in the unpack loop)
+            done[i].set_exception(e)
 
-    def listing(i):  # whiteouts this layer applies (to lower layers)
-        out = subprocess.run(["tar", "-tzf", paths[i]], capture_output=True, text=True).stdout
-        return [l for l in out.splitlines() if os.path.basename(l.rstrip("/")).startswith(".wh.")]
-
-    with cf.ThreadPoolExecutor(threads) as ex:
-        list(ex.map(dl, range(len(layers))))
-    gb = sum(l["size"] for l in layers) / 1e9
-    t_dl = time.time() - t0
-    with cf.ThreadPoolExecutor(4) as ex:
-        whiteouts = list(ex.map(listing, range(len(layers))))
     shutil.rmtree(root, ignore_errors=True)
     os.makedirs(root)
-    for i, p in enumerate(paths):
-        for w in whiteouts[i]:
-            parent, name = os.path.split(w.rstrip("/"))
-            target = os.path.join(root, parent)
-            if name == ".wh..wh..opq":          # opaque dir: drop lower contents
-                if os.path.isdir(target):
-                    for x in os.listdir(target):
-                        _rm(os.path.join(target, x))
-            else:
-                _rm(os.path.join(target, name[4:]))
-        subprocess.run(["tar", "-xzf", p, "-C", root, "--no-same-owner", "--exclude=dev/*",
-                        "--exclude=*/.wh.*", "--exclude=.wh.*"], check=True,
-                       stderr=subprocess.DEVNULL)
-    shutil.rmtree(os.path.join(dest, "blobs"))  # 10 GB, no longer needed
+    gz = ["--use-compress-program=pigz"] if shutil.which("pigz") else ["-z"]
+    # Downloads run in the background (in layer order); each layer is unpacked
+    # as soon as it and every layer below it are on disk, so unpacking overlaps
+    # the download instead of following it.
+    ex = cf.ThreadPoolExecutor(threads)
+    for i in range(len(layers)):
+        ex.submit(dl, i)
+    waited = 0.0
+    try:
+        for i, p in enumerate(paths):
+            w0 = time.time()
+            done[i].result()
+            waited += time.time() - w0
+            unpack_layer(p, root, gz)
+            os.remove(p)
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    gb = sum(l["size"] for l in layers) / 1e9
+    t_dl = max(f.result() for f in done) - t0
+    shutil.rmtree(os.path.join(dest, "blobs"), ignore_errors=True)
     info = {"image": f"{IMAGE}:{TAG}", "layers": len(layers), "gb": round(gb, 2),
-            "download_s": round(t_dl), "total_s": round(time.time() - t0)}
+            "download_s": round(t_dl), "unpack_waited_for_download_s": round(waited),
+            "total_s": round(time.time() - t0)}
     json.dump(info, open(os.path.join(dest, "DONE"), "w"))
     print("fork image " + json.dumps(info), flush=True)
     return root
+
+
+def unpack_layer(path, root, gz=("-z",)):
+    """One gunzip pass: extract, then apply the layer's whiteouts (tar -v
+    lists what it wrote). A whiteout .wh.X removes X of a lower layer (a layer
+    never both adds and whites out the same path); an opaque marker removes
+    every lower entry of its directory, keeping what this layer added."""
+    r = subprocess.run(["tar", *gz, "-xvf", path, "-C", root, "--no-same-owner",
+                        "--exclude=dev/*"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"unpack {os.path.basename(path)}: {r.stderr[-400:]}")
+    # GNU tar lists to stdout; bsdtar (macOS, tests) to stderr as "x name".
+    lines = r.stdout.splitlines() or [l[2:] for l in r.stderr.splitlines() if l.startswith("x ")]
+    names = [n.rstrip("/") for n in lines if n.strip()]
+    mine = {n.removeprefix("./") for n in names}
+    for n in mine:
+        parent, base = os.path.split(n)
+        if not base.startswith(".wh."):
+            continue
+        _rm(os.path.join(root, n))
+        if base == ".wh..wh..opq":
+            d = os.path.join(root, parent)
+            for x in os.listdir(d) if os.path.isdir(d) else ():
+                if os.path.join(parent, x) not in mine:
+                    _rm(os.path.join(d, x))
+        else:
+            _rm(os.path.join(root, parent, base[4:]))
 
 
 def _rm(path):
@@ -171,6 +200,10 @@ def runtime_env(root, mtp_meta=False):
         open(w, "w").write(f"#!/bin/sh\nexec {py} {args} \"$@\"\n")
         os.chmod(w, 0o755)
     cuda = os.path.join(root, "usr/local/cuda")
+    # FlashInfer compiles some kernels at startup and links them with -lcuda
+    # against cuda/lib64/stubs; the image has no libcuda.so there (Docker
+    # mounts the driver in). Point it at the host driver's library.
+    FORK_LIBCUDA["path"] = link_libcuda(cuda)
     driver = [d for d in ("/usr/local/nvidia/lib64", "/usr/lib64-nvidia", "/usr/lib/x86_64-linux-gnu")
               if os.path.isdir(d)]
     env = {
@@ -188,7 +221,36 @@ def runtime_env(root, mtp_meta=False):
     if mtp_meta:
         patch_mtp_meta(root)
     env["FORK_OWN_LOADER"] = "1" if own_loader else "0"
+    env["FORK_LIBCUDA"] = FORK_LIBCUDA["path"] or ""
     return env
+
+
+FORK_LIBCUDA = {"path": None}
+
+
+def host_libcuda():
+    """The host driver's libcuda.so.1 (None on a machine without a GPU driver)."""
+    out = subprocess.run(["ldconfig", "-p"], capture_output=True, text=True).stdout
+    hits = [l.split("=>")[-1].strip() for l in out.splitlines() if "libcuda.so.1 " in l
+            and "x86-64" in l]
+    hits += [p for d in ("/usr/local/nvidia/lib64", "/usr/lib64-nvidia", "/usr/lib/x86_64-linux-gnu",
+                         "/usr/lib64", "/usr/local/cuda/compat")
+             for p in glob.glob(os.path.join(d, "libcuda.so.1"))]
+    return next((os.path.realpath(h) for h in hits if os.path.exists(h)), None)
+
+
+def link_libcuda(cuda):
+    lib = host_libcuda()
+    if not lib:
+        return None
+    stubs = os.path.join(cuda, "lib64", "stubs")
+    os.makedirs(stubs, exist_ok=True)
+    for name in ("libcuda.so", "libcuda.so.1"):
+        link = os.path.join(stubs, name)
+        if os.path.lexists(link):
+            os.remove(link)
+        os.symlink(lib, link)
+    return lib
 
 
 def patch_mtp_meta(root):

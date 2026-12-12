@@ -67,3 +67,33 @@ def test_glibc_version(tmp_path):
     lib = tmp_path / "libc.so.6"
     lib.write_bytes(b"\0GLIBC_2.2.5\0GLIBC_2.17\0GLIBC_2.35\0GLIBC_PRIVATE\0")
     assert F._glibc(str(lib)) == (2, 35)
+
+
+def _layer(path, files):
+    import io
+    import tarfile
+    with tarfile.open(path, "w:gz") as t:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            if data is None:
+                info.type, info.mode = tarfile.DIRTYPE, 0o755
+                t.addfile(info)
+            else:
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+
+
+def test_unpack_layers_applies_whiteouts_and_opaque_dirs(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    _layer(tmp_path / "0.tgz", {"a/": None, "a/keep.txt": b"1", "a/gone.txt": b"2",
+                                "pkg-1.0.dist-info/": None, "pkg-1.0.dist-info/METADATA": b"v1",
+                                "opq/": None, "opq/old.txt": b"old"})
+    _layer(tmp_path / "1.tgz", {"a/.wh.gone.txt": b"", ".wh.pkg-1.0.dist-info": b"",
+                                "pkg-2.0.dist-info/": None, "pkg-2.0.dist-info/METADATA": b"v2",
+                                "opq/": None, "opq/.wh..wh..opq": b"", "opq/new.txt": b"new"})
+    for i in (0, 1):
+        F.unpack_layer(str(tmp_path / f"{i}.tgz"), str(root))
+    files = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+    assert files == ["a", "a/keep.txt", "opq", "opq/new.txt",
+                     "pkg-2.0.dist-info", "pkg-2.0.dist-info/METADATA"]

@@ -3,8 +3,8 @@
 Weights: ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound (all 256 experts, INT4
 group 128 AutoRound; Qwen's own FP8 n-gram table; Qwen's updated MTP layer).
 Runtime: the Turing vLLM fork (fork_runtime.py), tensor parallel over both T4s,
-fp16 compute (T4 has no bf16 math), bf16 KV cache (the model's own precision;
-no FP8/NVFP4 KV, which would round the cache).
+fp16 compute (T4 has no bf16 math), fp16 KV cache (vLLM requires it to match
+the compute type; no FP8/NVFP4 KV, which would round the cache).
 
 Speed-ups that keep the output distribution (each benchmarked):
   base     no speculation
@@ -28,7 +28,7 @@ Speed-ups that keep the output distribution (each benchmarked):
 
 Books come only from the dataset files; run_eval refuses any Cloudflare lookup.
 Env: QWEN4_SMALL=1 (quick speed check vs Qwen 3, see below), QWEN4_CONFIGS=base,mtp1,mtp3,dflash7  QWEN4_SEQS=16 (max-num-seqs)
-QWEN4_INFLIGHT=16  QWEN4_KV=bfloat16  QWEN4_MEM=0.94  QWEN4_TOL=0.03
+QWEN4_INFLIGHT=16  QWEN4_KV=auto  QWEN4_MEM=0.94  QWEN4_TOL=0.03
 QWEN4_QUALITY=1  EVAL_TOTAL_MIN (hard cap)  EVAL_DRY=1 (CPU dry run).
 Outputs (/kaggle/working/out): bench-<cfg>[-2].jsonl, quality-<cfg>.jsonl,
 <cfg>.log, gpu.csv, summary.json.
@@ -65,7 +65,9 @@ R.MODELS[KEY] = ("ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound", [], None)
 R.MODELS[DRAFT] = ("RadixArk/Qwen4-35B-A3B-Dflash2", [], None)
 SEQS = int(os.environ.get("QWEN4_SEQS", "16"))
 INFLIGHT = int(os.environ.get("QWEN4_INFLIGHT", "16"))
-KV = os.environ.get("QWEN4_KV", "bfloat16")
+# vLLM refuses a bf16 cache with fp16 compute (T4 has no bf16 math), so the
+# cache is fp16 ("auto"): finer than bf16, unrounded (no FP8/NVFP4).
+KV = os.environ.get("QWEN4_KV", "auto")
 MEM = os.environ.get("QWEN4_MEM", "0.94")
 TOL = float(os.environ.get("QWEN4_TOL", "0.03"))
 # QWEN4_SMALL=1: the quick Qwen 4 vs Qwen 3 speed check. The same 12 bench
