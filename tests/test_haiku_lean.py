@@ -355,3 +355,20 @@ def test_lean_run_cli_error_in_speakers_never_hangs_the_storyline():
         timeout=10))
     assert out[1]["speaker_parts_failed"] == 1 and out[1]["speakers"] == {}
     assert out[3]["ok"] and out[3]["speakers"]
+
+
+def test_cast_line_shows_up_to_8_aliases_in_text_first_and_keeps_returning_characters():
+    kal = {"name": "Kaladin", "aliases": ["Kal", "Lordling", "Captain", "Bridgeleader",
+                                          "Stormblessed", "Highmarshal", "Windrunner", "Kaladin Stormblessed"]}
+    words = I.text_words(["“Stormblessed!” they shouted. Kaladin Stormblessed raised a hand."])
+    line = L.cast_line([kal], words, I.alias_grounded)
+    shown = line.split("(also ")[1].rstrip(")").split(", ")
+    assert len(shown) == 8 and shown[:2] == ["Stormblessed", "Kaladin Stormblessed"]
+    # Past the cap, a character this chapter names still makes the list.
+    cast = [{"name": f"Extra{i}", "aliases": []} for i in range(60)] + [
+        {"name": "Szeth", "aliases": ["Truthless"]}]
+    words = I.text_words(["The Truthless walked in."])
+    assert "Szeth (also Truthless)" in L.cast_line(cast, words, I.alias_grounded, 60)
+    assert "Szeth" not in I._cast_line(cast)     # production's line drops him
+    nl = L.numbered_cast_line([kal], I.text_words(["Kal ran."]), I.alias_grounded)
+    assert nl.startswith("Numbered cast: 1 Kaladin (also Kal, Lordling")

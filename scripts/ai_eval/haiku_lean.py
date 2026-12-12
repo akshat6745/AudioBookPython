@@ -144,11 +144,46 @@ def numbered_cast(merged: list[dict], here: set[str], limit: int) -> list[dict]:
     return (first + rest)[:limit]
 
 
-def numbered_cast_line(numbered: list[dict]) -> str:
+MAX_ALIASES_SHOWN = 8   # = insights.MAX_ALIASES, all a merged character keeps
+
+
+def shown_aliases(c: dict, words: set[str] | None, grounded) -> list[str]:
+    """Up to MAX_ALIASES_SHOWN aliases, the ones this text uses first
+    (production shows the first 3 merged, whichever the text uses)."""
+    al = list(c.get("aliases") or [])
+    if words is not None:
+        al = [a for a in al if grounded(a, words)] + [a for a in al if not grounded(a, words)]
+    return al[:MAX_ALIASES_SHOWN]
+
+
+def in_text_first(cast: list[dict], words: set[str] | None, grounded, limit: int) -> list[dict]:
+    """Characters whose name or an alias is in this text first, then the rest
+    in known-cast order, cut at `limit` (production keeps the first `limit`
+    known, so in a long book a returning character can fall off the list)."""
+    if words is None:
+        return cast[:limit]
+    hit = [c for c in cast if any(grounded(n, words) for n in [c["name"], *c.get("aliases", [])])]
+    ids = {id(c) for c in hit}
+    return (hit + [c for c in cast if id(c) not in ids])[:limit]
+
+
+def cast_line(cast: list[dict], words: set[str] | None = None, grounded=None,
+              limit: int = 60) -> str:
+    """The known-cast line of the lean story prompt."""
+    if not cast:
+        return "Known cast: (none yet)"
+    out = []
+    for c in in_text_first(cast, words, grounded, limit):
+        al = shown_aliases(c, words, grounded)
+        out.append(f"{c['name']}" + (f" (also {', '.join(al)})" if al else ""))
+    return "Known cast: " + "; ".join(out)
+
+
+def numbered_cast_line(numbered: list[dict], words: set[str] | None = None, grounded=None) -> str:
     out = []
     for i, c in enumerate(numbered, 1):
-        alias = f" (also {', '.join(c['aliases'][:3])})" if c.get("aliases") else ""
-        out.append(f"{i} {c['name']}{alias}")
+        al = shown_aliases(c, words, grounded)
+        out.append(f"{i} {c['name']}" + (f" (also {', '.join(al)})" if al else ""))
     return "Numbered cast: " + "; ".join(out) if out else "Numbered cast: (none)"
 
 
@@ -455,7 +490,8 @@ class LeanRun:
         with the raw thread fields kept under '_thread'."""
         I = self.ins
         first = unit.chs[0]["chapter"]
-        head = [I._cast_line(cast)]
+        unit_words = I.text_words([p for c in unit.chs for p in c["paragraphs"]])
+        head = [cast_line(cast, unit_words, I.alias_grounded, I.MAX_CAST_IN_PROMPT)]
         shown_ids: set = set()
         if self.lean.threads:
             threads, fresh = fold_threads(self.records, self.order, first)
@@ -611,8 +647,12 @@ class LeanRun:
         quoted = {c["chapter"]: I.quoted_paragraphs(c["paragraphs"]) for c in story_chs}
         here = {x["name"].lower() for c in story_chs for x in recs[c["chapter"]]["characters"]}
         merged = I.merge_characters([cast, *[recs[c["chapter"]]["characters"] for c in story_chs]])
+        words = I.text_words([p for c in story_chs for p in c["paragraphs"]])
+        here |= {x["name"].lower() for x in merged
+                 if any(I.alias_grounded(n, words) for n in [x["name"], *x.get("aliases", [])])}
         numbered = numbered_cast(merged, here, I.MAX_CAST_IN_PROMPT)
-        cast_line = numbered_cast_line(numbered) if self.lean.compact else I._cast_line(numbered)
+        line = (numbered_cast_line(numbered, words, I.alias_grounded) if self.lean.compact
+                else cast_line(numbered, words, I.alias_grounded, I.MAX_CAST_IN_PROMPT))
         tails = {}
         for c in story_chs:
             src = tail_from.get(c["chapter"])
@@ -656,7 +696,7 @@ class LeanRun:
                 dl: dict[int, dict] = {}
                 head = []
                 if t == 0:
-                    head = [tail_text(ch) for ch in tails] + [cast_line]
+                    head = [tail_text(ch) for ch in tails] + [line]
                 else:
                     head = ["Same numbered cast as before." if self.lean.compact
                             else "Same cast as before."]
@@ -690,7 +730,7 @@ class LeanRun:
                 big = 10 ** 9 if self.lean.big else I.SPEAKER_PART_CHARS
                 for n, part in enumerate(I.split_parts(blocks, big, size)):
                     allowed = {q[j] for j in part}
-                    head = ([tail_text(ch)] if (n == 0 and ch in tails) else []) + [cast_line]
+                    head = ([tail_text(ch)] if (n == 0 and ch in tails) else []) + [line]
                     user = "\n\n".join(head + ["\n\n".join(blocks[j] for j in part)])
                     acc = {"bad_rows": 0}
                     try:
