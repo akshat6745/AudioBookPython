@@ -27,7 +27,7 @@ Speed-ups that keep the output distribution (each benchmarked):
    against the Modal Qwen 4 (llama.cpp UD-Q4_K_M) and Qwen 3 outputs.
 
 Books come only from the dataset files; run_eval refuses any Cloudflare lookup.
-Env: QWEN4_CONFIGS=base,mtp1,mtp3,dflash7  QWEN4_SEQS=16 (max-num-seqs)
+Env: QWEN4_SMALL=1 (quick speed check vs Qwen 3, see below), QWEN4_CONFIGS=base,mtp1,mtp3,dflash7  QWEN4_SEQS=16 (max-num-seqs)
 QWEN4_INFLIGHT=16  QWEN4_KV=bfloat16  QWEN4_MEM=0.94  QWEN4_TOL=0.03
 QWEN4_QUALITY=1  EVAL_TOTAL_MIN (hard cap)  EVAL_DRY=1 (CPU dry run).
 Outputs (/kaggle/working/out): bench-<cfg>[-2].jsonl, quality-<cfg>.jsonl,
@@ -63,18 +63,27 @@ import fork_runtime as F  # noqa: E402
 KEY, DRAFT = "qwen4-35b-a3b-ar", "qwen4-dflash2"
 R.MODELS[KEY] = ("ultimaterex/Qwen4-35B-A3B-W4A16-AutoRound", [], None)
 R.MODELS[DRAFT] = ("RadixArk/Qwen4-35B-A3B-Dflash2", [], None)
-CONFIGS = [c for c in os.environ.get("QWEN4_CONFIGS", "base,mtp1,mtp3,dflash7").split(",") if c]
 SEQS = int(os.environ.get("QWEN4_SEQS", "16"))
 INFLIGHT = int(os.environ.get("QWEN4_INFLIGHT", "16"))
 KV = os.environ.get("QWEN4_KV", "bfloat16")
 MEM = os.environ.get("QWEN4_MEM", "0.94")
 TOL = float(os.environ.get("QWEN4_TOL", "0.03"))
-QUALITY = os.environ.get("QWEN4_QUALITY", "1") == "1"
+# QWEN4_SMALL=1: the quick Qwen 4 vs Qwen 3 speed check. The same 12 bench
+# chapters at production settings (temperature 0.2) as the Qwen 3 bench on
+# these GPUs (speed test v2, tp2: 451.6 s, 88 output tok/s), no repeat, no
+# quality phase. The losslessness check needs the full run (temperature 0).
+SMALL = os.environ.get("QWEN4_SMALL") == "1"
+QWEN3_BENCH_SECONDS = 451.6
+QUALITY = os.environ.get("QWEN4_QUALITY", "0" if SMALL else "1") == "1"
+CONFIGS = [c for c in os.environ.get(
+    "QWEN4_CONFIGS", "base,mtp1,dflash7" if SMALL else "base,mtp1,mtp3,dflash7").split(",") if c]
+BENCH_TEMP = float(os.environ.get("QWEN4_BENCH_TEMP", "0.2" if SMALL else "0"))
 FORK_DIR = os.environ.get("QWEN4_FORK_DIR", "/tmp/fork")
 OUT = R.OUT
 S = P.SUMMARY
 S.clear()
-S.update(configs=CONFIGS, max_num_seqs=SEQS, inflight=INFLIGHT, kv_cache_dtype=KV,
+S.update(small=SMALL, bench_temperature=BENCH_TEMP, qwen3_bench_seconds=QWEN3_BENCH_SECONDS,
+         configs=CONFIGS, max_num_seqs=SEQS, inflight=INFLIGHT, kv_cache_dtype=KV,
          phases={}, bench={}, retries={})
 FORK = {"env": {}, "root": None, "mtp_meta": False}
 
@@ -171,7 +180,7 @@ async def bench_pass(cfg, ins, chapters, tag):
     t = time.time()
     limits = httpx.Limits(max_connections=INFLIGHT + 16, max_keepalive_connections=INFLIGHT + 16)
     async with httpx.AsyncClient(timeout=1800, limits=limits) as http:
-        rt = R.Runtime(http, "m", extra={"temperature": 0}, limit=asyncio.Semaphore(INFLIGHT))
+        rt = R.Runtime(http, "m", extra={"temperature": BENCH_TEMP}, limit=asyncio.Semaphore(INFLIGHT))
         try:
             await asyncio.wait_for(P.run_pass(ins, rt, chapters, path, tag), timeout=2400)
             cut = False
@@ -219,7 +228,8 @@ async def bench(cfg, ins, chapters):
     P.mark(f"bench_{cfg}_ready", load_seconds=secs)
     res = {"load_seconds": secs, **await bench_pass(cfg, ins, chapters, cfg)}
     res["spec"] = await scrape_metrics()
-    if cfg == "base":   # noise floor: the same greedy run again
+    res["vs_qwen3_bench"] = round(QWEN3_BENCH_SECONDS / max(res["seconds"], 0.1), 2)
+    if cfg == "base" and not SMALL:   # noise floor: the same greedy run again
         res["repeat"] = await bench_pass(cfg, ins, chapters, "base-2")
     P.mark(f"bench_{cfg}_done")
     res["log"] = await P.stop(proc, log)
@@ -229,6 +239,10 @@ async def bench(cfg, ins, chapters):
 
 def pick_winner():
     b = S["bench"]
+    if SMALL:   # speed only (temperature 0.2 runs can't be compared line by line)
+        good = {c: r for c, r in b.items()
+                if "error" not in r and not r["cut"] and r["ok"] >= 0.9 * r["chapters"]}
+        return min(good, key=lambda c: good[c]["seconds"]) if good else None
     if "base" not in b or "error" in b["base"]:
         return None
     noise = agreement(f"{OUT}/bench-base.jsonl", f"{OUT}/bench-base-2.jsonl")
