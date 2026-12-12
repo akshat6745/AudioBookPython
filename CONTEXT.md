@@ -160,3 +160,10 @@ Estimated effect of 1–5 (unmeasured): input 479k → 60–80k and output 115k 
   Earlier lean records (WoK 1–22, TI 16–24, Sherlock 9–12) used the old code (cast-number rows): their speakers are weaker.
   TI ch 1–15 and Sherlock ch 1–8 are not analysed yet. Run files: downloads/ai_eval/lean/phase3.sh.
 - Not yet done: Phase 2 (one setting off at a time), full summary comparison, baseline on new chapters (none exists, so no disagreement list).
+
+## Usage tracking (do this around every Haiku phase)
+- Before: `python3 scripts/ai_eval/usage_snapshot.py --phase KEY --before --title "Phase N: ..."`; after the runs: `--after`.
+  It runs `claude -p "/usage"` (no model call, free) and stores the 5-hour and weekly percentages.
+- Then `python3 scripts/ai_eval/lean_ledger.py` rebuilds `scripts/ai_eval/results/haiku-usage-ledger.md` (runs, tokens, list cost, /usage change per phase).
+- The 5-hour % counts ALL Claude Code use in the window, the interactive chat included, not only the Haiku runs.
+- Name run tags so the ledger groups them: `lean-no-pack`, `lean-no-session`, ... go to phase p4.

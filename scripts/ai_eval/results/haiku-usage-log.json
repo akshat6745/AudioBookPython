@@ -23,6 +23,18 @@
    "usage_5h_before_pct": null,
    "usage_5h_after_pct": null,
    "note": ""
+  },
+  "p4": {
+   "title": "Phase 4: single-setting runs (one lean piece off)",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
+  },
+  "px": {
+   "title": "Other runs",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
   }
  }
 }

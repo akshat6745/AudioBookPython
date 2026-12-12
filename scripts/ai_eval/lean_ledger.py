@@ -39,6 +39,9 @@ PHASES = [  # (key, title, which runs)
      lambda n, tag: tag in ("baseline", "lean")),
     ("p3", "Phase 3: fixed lean on NEW chapters (continuing each book)",
      lambda n, tag: tag == "lean2"),
+    ("p4", "Phase 4: single-setting runs (one lean piece off)",
+     lambda n, tag: tag.startswith("lean-")),
+    ("px", "Other runs", lambda n, tag: True),
 ]
 
 
@@ -96,6 +99,9 @@ def main():
     for k, title, _ in PHASES:       # make sure every phase has an entry to fill in
         log["phases"].setdefault(k, {"title": title, "usage_5h_before_pct": None,
                                       "usage_5h_after_pct": None, "note": ""})
+    for k, e in log["phases"].items():   # phases added by usage_snapshot.py keep their title
+        if k not in {x[0] for x in PHASES}:
+            PHASES.insert(-1, (k, e.get("title", k), lambda n, tag: False))
     json.dump(log, open(LOG, "w"), indent=1)
 
     out = ["# Haiku CLI runs: cost ledger", "",
@@ -130,9 +136,19 @@ def main():
                 f"{(t.get('output') if t else r['completion_tokens']):,} | {r['cost']:.4f} | "
                 f"{(r['cost'] / r['words'] * 1000) if r['words'] else 0:.4f} | {r['invalid']} |")
         out.append("")
+    snaps = os.path.join(RES, "haiku-usage-snapshots.jsonl")
+    if os.path.exists(snaps):
+        out += ["## /usage snapshots (5-hour window includes ALL Claude Code use, this chat too)", "",
+                "| time | 5h window | week | phase | note |", "|---|---|---|---|---|"]
+        for line in open(snaps, encoding="utf-8"):
+            x = json.loads(line)
+            out.append(f"| {x['time']} | {x['session_pct']}% (resets {x['session_resets']}) | "
+                       f"{x['week_pct']}% | {(x.get('phase') or '') + ' ' + (x.get('when') or '')} | "
+                       f"{x.get('note') or ''} |")
+        out.append("")
     out += [f"**All runs: ${tot_cost:.3f} list, est. {tot_cost / USD_PER_PCT:.1f}% of one 5-hour limit.**", "",
-            "Before the next run: note `/usage`, add a phase entry to the log "
-            "(`usage_5h_before_pct`), and after it the `usage_5h_after_pct`.", ""]
+            "Around each phase: `python3 scripts/ai_eval/usage_snapshot.py --phase KEY --before` "
+            "and `--after`, then `python3 scripts/ai_eval/lean_ledger.py`.", ""]
     open(OUT, "w", encoding="utf-8").write("\n".join(out))
     print("\n".join(out))
 

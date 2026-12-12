@@ -1,6 +1,6 @@
 # Haiku CLI runs: cost ledger
 
-Rebuilt 2026-12-13 04:19 by `scripts/ai_eval/lean_ledger.py`. List cost = Claude's `total_cost_usd` (Haiku 5.5 API list prices, not what the subscription charges). `% 5h (est.)` = list cost / $0.116 per 1% (measured once: Sherlock 9-12 baseline). `% 5h (/usage)` = the difference of the readings the user typed into `haiku-usage-log.json`.
+Rebuilt 2026-12-13 04:20 by `scripts/ai_eval/lean_ledger.py`. List cost = Claude's `total_cost_usd` (Haiku 5.5 API list prices, not what the subscription charges). `% 5h (est.)` = list cost / $0.116 per 1% (measured once: Sherlock 9-12 baseline). `% 5h (/usage)` = the difference of the readings the user typed into `haiku-usage-log.json`.
 
 ## Phase 0: first CLI baselines (production prompts, --json-schema)
 
@@ -41,6 +41,12 @@ List cost $0.226 (est. 1.9% of the 5-hour limit); /usage change: **not recorded*
 | treasure-island.lean2 | 04:01 | 13 | 28,316 | 8 | 61,434 | 73382 | 119525 | 61,878 | 0.0617 | 0.0022 | 0 |
 | way-of-kings.lean2 | 04:09 | 11 | 56,050 | 18 | 141,329 | 226641 | 224139 | 93,039 | 0.1077 | 0.0019 | 0 |
 
+## /usage snapshots (5-hour window includes ALL Claude Code use, this chat too)
+
+| time | 5h window | week | phase | note |
+|---|---|---|---|---|
+| 2026-12-13 04:20:48 | 34% (resets Dec 13 at 7:09am (Asia/Calcutta)) | 20% |   | after phases 0-3 (about $0.85 list); window also holds this chat |
+
 **All runs: $0.849 list, est. 7.3% of one 5-hour limit.**
 
-Before the next run: note `/usage`, add a phase entry to the log (`usage_5h_before_pct`), and after it the `usage_5h_after_pct`.
+Around each phase: `python3 scripts/ai_eval/usage_snapshot.py --phase KEY --before` and `--after`, then `python3 scripts/ai_eval/lean_ledger.py`.
