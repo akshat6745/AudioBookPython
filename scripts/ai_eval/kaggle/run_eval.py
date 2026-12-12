@@ -231,8 +231,11 @@ async def arcs_after_chapter(ins, rt, c, story):
 # ── Runtime that talks to the local vLLM server ──────────────────────────────
 
 class Runtime:
-    def __init__(self, http, model, port=None, extra=None, on_response=None):
+    def __init__(self, http, model, port=None, extra=None, on_response=None, limit=None):
         self.http, self.model = http, model
+        # limit: asyncio.Semaphore capping requests in flight, so none waits
+        # in vLLM's queue long enough to hit the client timeout.
+        self.limit = limit
         # prune_eval.py: one server per GPU (port), request extras such as
         # vLLM's priority, and a hook that sees every raw response.
         self.port, self.extra, self.on_response = port or PORT, extra or {}, on_response
@@ -258,7 +261,13 @@ class Runtime:
         t = time.time()
         import httpx
         try:
-            r = await self.http.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
+            if self.limit:
+                async with self.limit:
+                    t = time.time()
+                    r = await self.http.post(f"http://127.0.0.1:{self.port}/v1/chat/completions",
+                                             json=body)
+            else:
+                r = await self.http.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
         except httpx.TimeoutException as e:
             # Retried once by insights._call_validated, like invalid output.
             self.calls += 1
@@ -346,13 +355,16 @@ async def run_book(ins, rt, chapters, sink, skipped):
     await asyncio.gather(*pending)
 
 
-def start_server(path, extra, log_path, port=None, gpus=None, mem="0.90", env_extra=None):
-    """All GPUs (tensor parallel), or only `gpus` (e.g. "1") on `port`."""
+def start_server(path, extra, log_path, port=None, gpus=None, mem="0.90", env_extra=None,
+                 tp=None, seqs=32):
+    """All GPUs (tensor parallel), or only `gpus` (e.g. "1") on `port`.
+    tp=1 with --pipeline-parallel-size 2 in `extra` splits by layers instead."""
     import torch
-    tp = len(gpus.split(",")) if gpus else max(1, torch.cuda.device_count())
+    if tp is None:
+        tp = len(gpus.split(",")) if gpus else max(1, torch.cuda.device_count())
     cmd = ["vllm", "serve", path, "--port", str(port or PORT), "--dtype", "half",
            "--tensor-parallel-size", str(tp), "--max-model-len", str(MAX_LEN),
-           "--gpu-memory-utilization", mem, "--max-num-seqs", "32",
+           "--gpu-memory-utilization", mem, "--max-num-seqs", str(seqs),
            "--served-model-name", "m", *extra]
     print("+", " ".join(cmd), flush=True)
     log = open(log_path, "w")

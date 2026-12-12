@@ -10,6 +10,7 @@ import re
 import sys
 
 from app.services.epub_parser import parse_epub_content
+from app.services.novel_store import italic_indexes
 
 
 def slug(s: str) -> str:
@@ -29,7 +30,10 @@ def main(out: str, paths: list[str]) -> None:
                 f.write(json.dumps({
                     "book": book, "title": novel.title,
                     "chapter": c["chapterNumber"], "chapter_title": c["chapterTitle"],
-                    "paragraphs": paras,
+                    # As novel_store stores them: stripped text, and the
+                    # wholly italic paragraphs (marked in the prompts).
+                    "paragraphs": [p.strip() for p in paras],
+                    "italic": json.loads(italic_indexes(paras)),
                 }, ensure_ascii=False) + "\n")
                 n += 1
             print(f"{book}: {n} chapters")

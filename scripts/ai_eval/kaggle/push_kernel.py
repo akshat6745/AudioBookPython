@@ -6,6 +6,7 @@
     python push_kernel.py BUILD_DIR gpu   [KEY=VALUE ...]   # GPU
     python push_kernel.py BUILD_DIR chat-dry|chat-gpu EVAL_MODELS=a,b  # chat comparison
     python push_kernel.py BUILD_DIR prune-dry|prune-gpu [KEY=VALUE ...]  # expert pruning
+    python push_kernel.py BUILD_DIR speed-dry|speed-gpu [KEY=VALUE ...]  # layouts + whole shelf
 
 vLLM's wheels come from the CPU cache notebook (no GPU quota). The eval
 notebooks have internet only to download model weights from Hugging Face,
@@ -24,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DATASET = f"{USER}/audiobook-ai-eval-chapters"
 CACHE_VLLM = f"{USER}/audiobook-cache-vllm"
 PRUNE_DATASET = f"{USER}/audiobook-ai-prune"
+SPEED_DATASET = f"{USER}/audiobook-ai-speed"
 
 
 def cache_model_id(key):
@@ -89,6 +91,14 @@ def main():
         slug = f"{USER}/audiobook-ai-prune-" + ("dry" if kind == "prune-dry" else "gpu")
         push(build, slug, "prune_eval.py", env, gpu=(kind == "prune-gpu"), internet=True,
              datasets=[PRUNE_DATASET], kernels=[CACHE_VLLM])
+    elif kind in ("speed-dry", "speed-gpu"):
+        # Layout benchmark + whole-shelf timing (speed_eval.py).
+        env = dict(kv.split("=", 1) for kv in rest)
+        if kind == "speed-dry":
+            env["EVAL_DRY"] = "1"
+        slug = f"{USER}/audiobook-ai-speed-" + ("dry" if kind == "speed-dry" else "gpu")
+        push(build, slug, "speed_eval.py", env, gpu=(kind == "speed-gpu"), internet=True,
+             datasets=[SPEED_DATASET], kernels=[CACHE_VLLM])
     else:
         sys.exit(f"unknown kind {kind}")
 

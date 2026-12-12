@@ -206,9 +206,9 @@ def keep_log(path):
     return [l[-220:] for l in lines if any(k in l for k in keys)][:12]
 
 
-async def serve(path, log, port=None, gpus=None, mem="0.90", extra=(), env_extra=None):
+async def serve(path, log, port=None, gpus=None, mem="0.90", extra=(), env_extra=None, **kw):
     proc = R.start_server(path, list(extra), log, port=port, gpus=gpus, mem=mem,
-                          env_extra=env_extra)
+                          env_extra=env_extra, **kw)
     t = time.time()
     timeout = min(1500, (R.T0 + R.TOTAL - 300 - t) if R.TOTAL else 1500)
     ok = await asyncio.to_thread(R.wait_ready, proc, timeout, port)
