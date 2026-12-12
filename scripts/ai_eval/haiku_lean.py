@@ -351,8 +351,11 @@ def system_prompt(ins, lean: Lean) -> str:
             "the text (who the narration follows, headings like 'NINE YEARS AGO'), never from "
             "chapter order. A chapter in a pack may continue a storyline of an earlier chapter "
             "of the pack: then give \"new\" and the same label.\n"
-            "- label: \"<POV name>/<timeline>\", timeline = present, flashback or past (past = "
-            "set years before the main story, like a prologue). POV name = the fullest name "
+            "- label: \"<POV name>/<timeline>\". timeline = present for the main story, also "
+            "when the whole book is told in the past tense or looking back; flashback = scenes "
+            "set earlier than the main story, told inside it (headings like 'NINE YEARS AGO'); "
+            "past = an earlier period shown on its own, like a prologue years before. Keep a "
+            "storyline's label the same from chapter to chapter. POV name = the fullest name "
             "of the character the narration follows (the narrator, for a first-person story).\n"
             "- note: at most 80 words on where this chapter ENDS: who is present, where, what "
             "is going on, who spoke last. Only names from this text.")
