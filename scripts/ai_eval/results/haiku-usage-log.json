@@ -1,0 +1,28 @@
+{
+ "phases": {
+  "p0": {
+   "title": "Phase 0: first CLI baselines (production prompts, --json-schema)",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
+  },
+  "p1s": {
+   "title": "Phase 1a: lean smoke test",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
+  },
+  "p1": {
+   "title": "Phase 1: baseline and first lean on WoK, Treasure Island, Sherlock",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
+  },
+  "p3": {
+   "title": "Phase 3: fixed lean on NEW chapters (continuing each book)",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": null,
+   "note": ""
+  }
+ }
+}
