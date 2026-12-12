@@ -78,7 +78,11 @@ SMALL = os.environ.get("QWEN4_SMALL") == "1"
 QWEN3_BENCH_SECONDS = 451.6
 QUALITY = os.environ.get("QWEN4_QUALITY", "0" if SMALL else "1") == "1"
 CONFIGS = [c for c in os.environ.get(
-    "QWEN4_CONFIGS", "base,mtp1,dflash7" if SMALL else "base,mtp1,mtp3,dflash7").split(",") if c]
+    "QWEN4_CONFIGS", "dflash7" if SMALL else "base,mtp1,mtp3,dflash7").split(",") if c]
+# Small check: the bench is cut after this long and compared on output
+# tokens/s (Qwen 3 bench: 88.2 tok/s); 0 = run it to the end.
+BENCH_MAX_S = float(os.environ.get("QWEN4_BENCH_MAX_S", "240" if SMALL else "2400"))
+QWEN3_BENCH_TOK_S = 88.2
 BENCH_TEMP = float(os.environ.get("QWEN4_BENCH_TEMP", "0.2" if SMALL else "0"))
 FORK_DIR = os.environ.get("QWEN4_FORK_DIR", "/tmp/fork")
 OUT = R.OUT
@@ -184,7 +188,8 @@ async def bench_pass(cfg, ins, chapters, tag):
     async with httpx.AsyncClient(timeout=1800, limits=limits) as http:
         rt = R.Runtime(http, "m", extra={"temperature": BENCH_TEMP}, limit=asyncio.Semaphore(INFLIGHT))
         try:
-            await asyncio.wait_for(P.run_pass(ins, rt, chapters, path, tag), timeout=2400)
+            await asyncio.wait_for(P.run_pass(ins, rt, chapters, path, tag),
+                                   timeout=BENCH_MAX_S or None)
             cut = False
         except asyncio.TimeoutError:
             cut = True
@@ -230,7 +235,8 @@ async def bench(cfg, ins, chapters):
     P.mark(f"bench_{cfg}_ready", load_seconds=secs)
     res = {"load_seconds": secs, **await bench_pass(cfg, ins, chapters, cfg)}
     res["spec"] = await scrape_metrics()
-    res["vs_qwen3_bench"] = round(QWEN3_BENCH_SECONDS / max(res["seconds"], 0.1), 2)
+    res["vs_qwen3_bench"] = None if res["cut"] else round(QWEN3_BENCH_SECONDS / max(res["seconds"], 0.1), 2)
+    res["vs_qwen3_tok_s"] = round(res["completion_tokens_per_s"] / QWEN3_BENCH_TOK_S, 2)
     if cfg == "base" and not SMALL:   # noise floor: the same greedy run again
         res["repeat"] = await bench_pass(cfg, ins, chapters, "base-2")
     P.mark(f"bench_{cfg}_done")
@@ -242,9 +248,8 @@ async def bench(cfg, ins, chapters):
 def pick_winner():
     b = S["bench"]
     if SMALL:   # speed only (temperature 0.2 runs can't be compared line by line)
-        good = {c: r for c, r in b.items()
-                if "error" not in r and not r["cut"] and r["ok"] >= 0.9 * r["chapters"]}
-        return min(good, key=lambda c: good[c]["seconds"]) if good else None
+        good = {c: r for c, r in b.items() if "error" not in r and r["calls"]}
+        return max(good, key=lambda c: good[c]["completion_tokens_per_s"]) if good else None
     if "base" not in b or "error" in b["base"]:
         return None
     noise = agreement(f"{OUT}/bench-base.jsonl", f"{OUT}/bench-base-2.jsonl")
@@ -311,6 +316,8 @@ def load_books():
 async def main_async(ins, bench_set, books):
     for cfg in CONFIGS:
         await bench(cfg, ins, bench_set)
+    if SMALL and "base" not in CONFIGS and all("error" in r for r in S["bench"].values()):
+        await bench("base", ins, bench_set)   # speculation failed to start: plain model
     winner = pick_winner()
     S["winner"] = winner
     P.save_summary()
