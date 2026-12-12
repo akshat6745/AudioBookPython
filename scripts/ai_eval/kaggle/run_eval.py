@@ -210,8 +210,11 @@ async def arcs_after_chapter(ins, rt, c, story):
 # ── Runtime that talks to the local vLLM server ──────────────────────────────
 
 class Runtime:
-    def __init__(self, http, model):
+    def __init__(self, http, model, port=None, extra=None, on_response=None):
         self.http, self.model = http, model
+        # prune_eval.py: one server per GPU (port), request extras such as
+        # vLLM's priority, and a hook that sees every raw response.
+        self.port, self.extra, self.on_response = port or PORT, extra or {}, on_response
         self.calls = self.invalid = self.prompt_tokens = self.completion_tokens = 0
         self.latency = 0.0
         # What arcs.py reads from AIRuntime (EVAL_ARCS=1).
@@ -229,11 +232,12 @@ class Runtime:
                                 "json_schema": {"name": "out", "schema": schema}},
             # Qwen3: answer directly, no <think> block. Other templates ignore it.
             "chat_template_kwargs": {"enable_thinking": False},
+            **self.extra,
         }
         t = time.time()
         import httpx
         try:
-            r = await self.http.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=body)
+            r = await self.http.post(f"http://127.0.0.1:{self.port}/v1/chat/completions", json=body)
         except httpx.TimeoutException as e:
             # Retried once by insights._call_validated, like invalid output.
             self.calls += 1
@@ -243,6 +247,8 @@ class Runtime:
         self.calls += 1
         r.raise_for_status()
         data = r.json()
+        if self.on_response:
+            self.on_response(data)
         u = data.get("usage") or {}
         self.prompt_tokens += u.get("prompt_tokens", 0)
         self.completion_tokens += u.get("completion_tokens", 0)
@@ -319,20 +325,23 @@ async def run_book(ins, rt, chapters, sink, skipped):
     await asyncio.gather(*pending)
 
 
-def start_server(path, extra, log_path):
+def start_server(path, extra, log_path, port=None, gpus=None, mem="0.90", env_extra=None):
+    """All GPUs (tensor parallel), or only `gpus` (e.g. "1") on `port`."""
     import torch
-    tp = max(1, torch.cuda.device_count())
-    cmd = ["vllm", "serve", path, "--port", str(PORT), "--dtype", "half",
+    tp = len(gpus.split(",")) if gpus else max(1, torch.cuda.device_count())
+    cmd = ["vllm", "serve", path, "--port", str(port or PORT), "--dtype", "half",
            "--tensor-parallel-size", str(tp), "--max-model-len", str(MAX_LEN),
-           "--gpu-memory-utilization", "0.90", "--max-num-seqs", "32",
+           "--gpu-memory-utilization", mem, "--max-num-seqs", "32",
            "--served-model-name", "m", *extra]
     print("+", " ".join(cmd), flush=True)
     log = open(log_path, "w")
-    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", **(env_extra or {})}
+    if gpus:
+        env["CUDA_VISIBLE_DEVICES"] = gpus
     return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env)
 
 
-def wait_ready(proc, timeout=1800):
+def wait_ready(proc, timeout=1800, port=None):
     import httpx
     t = time.time()
     if hard_stop_at():
@@ -341,7 +350,7 @@ def wait_ready(proc, timeout=1800):
         if proc.poll() is not None:
             return False
         try:
-            if httpx.get(f"http://127.0.0.1:{PORT}/health", timeout=5).status_code == 200:
+            if httpx.get(f"http://127.0.0.1:{port or PORT}/health", timeout=5).status_code == 200:
                 return True
         except Exception:
             pass
