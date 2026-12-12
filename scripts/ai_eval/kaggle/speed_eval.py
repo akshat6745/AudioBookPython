@@ -23,7 +23,14 @@ Inputs (dataset): chapters.jsonl (books), bench.jsonl (bench chapters with
 prune_eval.py. Outputs (/kaggle/working/out): bench-<cfg>.jsonl, books.jsonl,
 arcs.sqlite, gpu.csv, progress.jsonl, summary.json, *.log.
 
-Env: SPEED_CONFIGS=tp2,pp2,tp2ep, SPEED_FORCE=<cfg> (skip the benchmark),
+Env: Longest book first (full run): vLLM priority scheduling. A book's chain calls
+(story, arcs: the next chapter waits on them) get priority by book length, the
+longest first; speaker calls (nothing waits on them) come after every chain.
+Same requests and outputs, only the order changes; the longest chain sets the
+finish time, so it runs at near full speed and the rest fill the gaps.
+SPEED_PRIORITY=0 turns it off.
+
+SPEED_CONFIGS=tp2,pp2,tp2ep, SPEED_FORCE=<cfg> (skip the benchmark),
 SPEED_INFLIGHT=64, SPEED_SEQS=48 (vLLM max-num-seqs), EVAL_TOTAL_MIN (hard cap),
 EVAL_DRY=1 (CPU dry run).
 """
@@ -63,6 +70,32 @@ CONFIGS = [c for c in os.environ.get("SPEED_CONFIGS", "tp2,pp2,tp2ep").split(","
 FORCE = os.environ.get("SPEED_FORCE")
 INFLIGHT = int(os.environ.get("SPEED_INFLIGHT", "64"))
 SEQS = int(os.environ.get("SPEED_SEQS", "48"))
+PRIORITY = os.environ.get("SPEED_PRIORITY", "1") == "1"
+SPEAKER_PRIORITY = 1000      # after every book's chain calls
+
+
+class BookRuntime(R.Runtime):
+    """One per book: chain calls at the book's priority, speaker calls after
+    all chains, each kind under its own in-flight cap (waiting speaker calls
+    never hold a slot a chain call needs)."""
+
+    def __init__(self, http, rank, chain_limit, speaker_limit):
+        super().__init__(http, "m")
+        self.rank, self.chain_limit, self.speaker_limit = rank, chain_limit, speaker_limit
+
+    async def complete(self, system, user, schema, max_tokens):
+        speaker = "speakers" in schema.get("properties", {})
+        # Read by Runtime.complete before its first await (single event loop),
+        # so concurrent calls on this runtime each get their own values.
+        self.extra = {"priority": SPEAKER_PRIORITY + self.rank if speaker else self.rank} \
+            if PRIORITY else {}
+        self.limit = self.speaker_limit if speaker else self.chain_limit
+        return await super().complete(system, user, schema, max_tokens)
+
+
+def totals(rts):
+    keys = ("calls", "invalid_json", "prompt_tokens", "completion_tokens", "timeouts")
+    return {k: sum(P.runtime_totals(rt)[k] for rt in rts) for k in keys}
 OUT = R.OUT
 S = P.SUMMARY
 S.clear()
@@ -130,8 +163,9 @@ async def full_run(ins, cfg, books, model_path):
     import httpx
     tp, extra = LAYOUTS[cfg]
     log = f"{OUT}/full-{cfg}.log"
-    P.mark("full_load", layout=cfg)
-    proc, ok, secs = await P.serve(model_path, log, extra=extra, tp=tp, seqs=SEQS)
+    P.mark("full_load", layout=cfg, priority=PRIORITY)
+    sched = ["--scheduling-policy", "priority"] if PRIORITY else []
+    proc, ok, secs = await P.serve(model_path, log, extra=[*extra, *sched], tp=tp, seqs=SEQS)
     if not ok:
         P.mark("full_failed", log=await P.stop(proc, log))
         return
@@ -140,14 +174,18 @@ async def full_run(ins, cfg, books, model_path):
     t0 = time.time()
     words = {b: sum(len(" ".join(c["paragraphs"]).split()) for c in ch) for b, ch in books.items()}
     finished = {}
-    limits = httpx.Limits(max_connections=INFLIGHT + 16, max_keepalive_connections=INFLIGHT + 16)
-    async with httpx.AsyncClient(timeout=900, limits=limits) as http:
-        rt = R.Runtime(http, "m", limit=asyncio.Semaphore(INFLIGHT))
+    limits = httpx.Limits(max_connections=2 * INFLIGHT + 16, max_keepalive_connections=2 * INFLIGHT + 16)
+    # Low-priority speaker calls may wait in vLLM's queue a long time by
+    # design: no short client timeout (the total cap still applies).
+    async with httpx.AsyncClient(timeout=7200, limits=limits) as http:
+        chain_limit, speaker_limit = asyncio.Semaphore(INFLIGHT), asyncio.Semaphore(INFLIGHT)
+        rts = {b: BookRuntime(http, rank, chain_limit, speaker_limit)
+               for rank, b in enumerate(books)}       # books are longest first
         skipped = {}
         sink = open(f"{OUT}/books.jsonl", "w", encoding="utf-8")
 
         async def one(book, chapters):
-            await R.run_book(ins, rt, chapters, sink, skipped)
+            await R.run_book(ins, rts[book], chapters, sink, skipped)
             finished[book] = round(time.time() - t0)
             print(f"BOOK DONE {book} {finished[book]}s", flush=True)
 
@@ -158,7 +196,8 @@ async def full_run(ins, cfg, books, model_path):
                     sink.flush()
                     n = sum(1 for _ in open(f"{OUT}/books.jsonl", encoding="utf-8"))
                     f.write(json.dumps({"t": round(time.time() - t0), "chapters": n,
-                                        "books_done": len(finished), **P.runtime_totals(rt)}) + "\n")
+                                        "books_done": len(finished),
+                                        **totals(rts.values())}) + "\n")
                     f.flush()
 
         prog = asyncio.create_task(progress())
@@ -183,7 +222,7 @@ async def full_run(ins, cfg, books, model_path):
                  "chapters_done": len(rows), "chapters_total": sum(map(len, books.values())),
                  "books_finished": len(finished), "skipped_after_deadline": skipped,
                  "words_per_min_finished_books": round(done_words / max(1, seconds) * 60),
-                 **P.runtime_totals(rt), "per_book": per_book,
+                 "priority": PRIORITY, **totals(rts.values()), "per_book": per_book,
                  "log": await P.stop(proc, log)}
     P.mark("full_done")
 
@@ -194,8 +233,11 @@ def load_books():
         books.setdefault(r["book"], []).append(r)
     for b in books.values():
         b.sort(key=lambda r: r["chapter"])
-    # Longest books first: their chains set the finish time.
-    return dict(sorted(books.items(), key=lambda kv: -len(kv[1])))
+    # Longest chains first (they set the finish time): one step per chapter,
+    # plus about one more per 3,000 words (long chapters are split in parts).
+    def chain(ch):
+        return len(ch) + sum(len(" ".join(c["paragraphs"]).split()) for c in ch) / 3000
+    return dict(sorted(books.items(), key=lambda kv: -chain(kv[1])))
 
 
 async def main_async(ins, bench_set, books, model_path):
