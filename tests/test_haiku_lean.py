@@ -259,13 +259,10 @@ class Scripted:
             nums = [int(x) for x in user.rsplit("paragraphs: ", 1)[1].split(", ")]
         else:
             nums = [int(x) for x in re.findall(r"(?m)^\[(\d+)\] ", user)]
-        cast_line = next(line for line in user.split("\n\n") if line.startswith("Numbered cast"))
-        index = {name.split(" (also")[0]: int(num) for num, name in
-                 (x.split(" ", 1) for x in cast_line[len("Numbered cast: "):].split("; "))}
-        rows = []
-        for g in nums:
-            silver = next(n for name, n in index.items() if "Silver" in name)
-            rows.append([g, silver] if g % 2 == 0 else [g, "Jim"])
+        cast = next(line for line in user.split("\n\n") if line.startswith("Known cast"))
+        silver = next(x.split(" (also")[0] for x in cast[len("Known cast: "):].split("; ")
+                      if "Silver" in x)
+        rows = [[g, silver] if g % 2 == 0 else [g, "Jim"] for g in nums]
         return {"s": rows}
 
 
@@ -346,7 +343,7 @@ def test_lean_run_switches_off_to_production_calls():
 def test_lean_run_cli_error_in_speakers_never_hangs_the_storyline():
     class Boom(Scripted):
         async def turn(self, system, user, **kw):
-            if "Who speaks" in user and "Numbered cast" in user and not any(
+            if "Who speaks" in user and "Known cast" in user and not any(
                     t["tag"] == "speakers" for t in self.turns):
                 self.turns.append({"tag": "speakers", "user": user, **kw})
                 raise RuntimeError("claude CLI: usage limit")
@@ -380,3 +377,37 @@ def test_cast_line_no_cap_8_aliases_in_text_first():
     # A full name the text uses only in part still counts (the guard's rule).
     assert "Kaladin" in L.cast_line([{"name": "Kaladin Stormblessed", "aliases": []}],
                                     I.text_words(["Kaladin ran."]), I.grounded, I.alias_grounded)
+
+
+def test_front_matter_entry_may_have_empty_summary():
+    assert L.validate_entry(I, {"story": False, "summary": "", "characters": []}, 0)["story"] is False
+    with pytest.raises(I.InvalidOutput):
+        L.validate_entry(I, {"story": True, "summary": "", "characters": [], "mood_tags": []}, 0)
+
+
+def test_usage_delta_from_cumulative_resume_totals():
+    first = {"cost": 0.0051, "input": 14645, "cache_read": 1783, "cache_write": 14381, "output": 1400}
+    second = {"cost": 0.007, "input": 14647, "cache_read": 17232, "cache_write": 16889, "output": 3958}
+    d = L.usage_delta(first, second)
+    assert d["output"] == 2558 and d["input"] == 2 and abs(d["cost"] - 0.0019) < 1e-9
+    assert L.usage_delta(None, first) == first
+
+
+def test_prompt_asks_names_not_numbers_and_skips_epigraphs_and_unnamed():
+    sp = L.system_prompt(I, L.Lean())
+    assert '[<paragraph>, "<name>"]' in sp and "cast number" not in sp
+    assert "epigraph" in sp and "the talkative slave" in sp
+
+
+def test_pack_with_one_bad_entry_reruns_only_that_chapter():
+    class Bad(Scripted):
+        async def turn(self, system, user, **kw):
+            res = await super().turn(system, user, **kw)
+            if "=== Chapter 2 ===" in user:
+                res["chapters"][1]["summary"] = ""      # invalid story entry
+            return res
+    rt = Bad()
+    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(), rt)
+    assert out[1]["ok"] and out[2]["ok"]
+    stories = [t for t in rt.turns if t["tag"].startswith("story")]
+    assert len(stories) == 2          # the pack once, then chapter 2 alone: no retry turn

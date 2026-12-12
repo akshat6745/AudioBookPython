@@ -91,7 +91,7 @@ class Fake:
         for j, p in enumerate(ps):
             toned = (j * 37 % 100) < TONED * 100
             if compact:
-                rows.append([p, 1 + j % max(n_cast, 1)] + (["angry 2"] if toned else []))
+                rows.append([p, names[j % len(names)] if names else "Someone"] + (["angry 2"] if toned else []))
             else:
                 rows.append({"p": p, "name": names[j % len(names)] if names else "Someone",
                              "tone": "angry 2" if toned else "neutral"})

@@ -86,7 +86,8 @@ class LeanCLI(CLIRuntime):
 
     def __init__(self, model, concurrency, invalid_exc):
         super().__init__(model, concurrency, invalid_exc)
-        self.log = []   # one entry per CLI call: tag, tokens, cost, seconds
+        self.log = []   # one entry per CLI call: tag, tokens, cost, seconds (this turn only)
+        self.last = {}  # session -> its cumulative usage after the latest turn
 
     async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
                    tag=""):
@@ -121,18 +122,22 @@ class LeanCLI(CLIRuntime):
             raise RuntimeError(f"claude CLI: {err.decode()[:200] or out[:200]!r}") from e
         if data.get("is_error"):
             raise RuntimeError(f"claude CLI: {str(data.get('result'))[:200]}")
-        cost = float(data.get("total_cost_usd") or 0)
-        self.cost += cost
-        entry = {"tag": tag, "session": bool(session), "resume": resume, "seconds": round(secs, 1),
-                 "cost": cost, "input": 0, "cache_read": 0, "cache_write": 0, "output": 0,
-                 "turns": data.get("num_turns")}
+        import haiku_lean as L
+        cum = {"cost": float(data.get("total_cost_usd") or 0), "input": 0, "cache_read": 0,
+               "cache_write": 0, "output": 0}
         for m in (data.get("modelUsage") or {}).values():
-            self.prompt_tokens += int(m.get("inputTokens", 0)) + int(m.get("cacheReadInputTokens", 0)) \
-                + int(m.get("cacheCreationInputTokens", 0))
-            self.completion_tokens += int(m.get("outputTokens", 0))
-            add_split(self.split, m)
-            add_split(entry, m)
-        self.log.append(entry)
+            add_split(cum, m)
+        # On --resume the CLI reports the session's running totals: keep this turn's share.
+        d = L.usage_delta(self.last.get(session) if resume else None, cum)
+        if session:
+            self.last[session] = cum
+        self.cost += d["cost"]
+        self.prompt_tokens += d["input"] + d["cache_read"] + d["cache_write"]
+        self.completion_tokens += d["output"]
+        for k in self.split:
+            self.split[k] += d[k]
+        self.log.append({"tag": tag, "session": session, "resume": resume, "delta": True,
+                         "seconds": round(secs, 1), **d, "turns": data.get("num_turns")})
         if schema is not None:
             res = data.get("structured_output")
             if not isinstance(res, dict):
@@ -140,7 +145,6 @@ class LeanCLI(CLIRuntime):
                 raise self.invalid_exc(f"no structured output: {str(data.get('result'))[:80]!r}")
             return res
         try:
-            import haiku_lean as L
             return L.parse_json_text(data.get("result") or "")
         except ValueError as e:
             self.invalid += 1

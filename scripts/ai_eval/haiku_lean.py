@@ -148,6 +148,23 @@ def named_in_text(cast: list[dict], words: set[str] | None, named) -> list[dict]
     return [c for c in cast if any(named(n, words) for n in [c["name"], *c.get("aliases", [])])]
 
 
+def validate_entry(ins, prod: dict, n_sections: int) -> dict:
+    """validate_story, except that a page marked story:false may have an empty
+    summary (front matter: nothing to summarise; the schema run forced one)."""
+    if prod.get("story") is False and not str(prod.get("summary") or "").strip():
+        return {"summary": "", "characters": [], "mood_tags": [], "story": False, "sections": None}
+    return ins.validate_story(prod, n_sections)
+
+
+def usage_delta(prev: dict | None, cur: dict) -> dict:
+    """One turn's usage from the CLI's cumulative session totals (on --resume
+    the CLI reports the whole session's usage and cost)."""
+    if not prev:
+        return dict(cur)
+    return {k: (cur[k] - prev.get(k, 0)) if isinstance(cur[k], (int, float)) else cur[k]
+            for k in cur}
+
+
 def numbered_cast(merged: list[dict], here: set[str], words: set[str] | None, named) -> list[dict]:
     """The speaker cast to number: this unit's characters first, then the
     known characters its text names."""
@@ -364,7 +381,11 @@ def system_prompt(ins, lean: Lean) -> str:
         speaker += (" Here the paragraphs are the [n] numbered ones of the chapter text earlier "
                     "in this conversation; the request lists the numbers to attribute.")
     parts.append("SPEAKERS:\n" + speaker + ins.DELIVERY_SYSTEM
-                 + " Lines marked as context (the end of an earlier chapter) are never attributed.")
+                 + " Lines marked as context (the end of an earlier chapter) are never attributed."
+                 + " A speaker the text does not name gets a short description from the text "
+                 "('the talkative slave', 'a soldier'), never a cast name the text doesn't give "
+                 "them. An epigraph (a quotation set before the chapter's story, often followed "
+                 "by its source) is not spoken in the scene: leave it out.")
     if lean.prompt_json:
         parts.append(story_format(lean))
         parts.append(speaker_format(lean))
@@ -388,9 +409,8 @@ def story_format(lean: Lean) -> str:
 
 def speaker_format(lean: Lean) -> str:
     if lean.compact:
-        return ('Speaker reply format: {"s": [[<paragraph>, <cast number>], [<paragraph>, '
-                '<cast number>, "<tone>"]]}. Use the number from the numbered cast; for someone '
-                'not in it, give the name as a string instead. Leave tone out when it is '
+        return ('Speaker reply format: {"s": [[<paragraph>, "<name>"], [<paragraph>, "<name>", '
+                '"<tone>"]]}. Name = a name or alias from the cast list. Leave tone out when it is '
                 'neutral. Leave out paragraphs whose speaker is unclear.')
     return ('Speaker reply format: {"speakers": [{"p": <paragraph>, "name": "...", '
             '"tone": "..."}]}. Leave out paragraphs whose speaker is unclear.')
@@ -528,7 +548,7 @@ class LeanRun:
                         entries = [{**raw, "k": 1}]
                     else:
                         raise I.InvalidOutput("story: no chapters list")
-                got = {}
+                got, bad = {}, []
                 for e in entries:
                     if not isinstance(e, dict):
                         continue
@@ -540,11 +560,16 @@ class LeanRun:
                         continue
                     prod = story_from_compact(e) if self.lean.compact else {
                         **e, "sections": e.get("sections") or []}
-                    st = I.validate_story(prod, expect[k] if expect[k] > 1 else 0)
+                    try:
+                        st = validate_entry(I, prod, expect[k] if expect[k] > 1 else 0)
+                    except I.InvalidOutput as err:  # this chapter is re-run on its own
+                        bad.append(f"chapter {k}: {err}")
+                        continue
                     st["_thread"] = {x: e.get(x) for x in ("thread", "label", "note")}
                     got[k] = st
                 if not got:
-                    raise I.InvalidOutput("story: no valid chapter entry")
+                    raise I.InvalidOutput("story: no valid chapter entry"
+                                          + (f" ({'; '.join(bad)[:150]})" if bad else ""))
                 return got
             return v
 
@@ -655,8 +680,7 @@ class LeanRun:
         merged = I.merge_characters([cast, *[recs[c["chapter"]]["characters"] for c in story_chs]])
         words = I.text_words([p for c in story_chs for p in c["paragraphs"]])
         numbered = numbered_cast(merged, here, words, I.grounded)
-        line = (numbered_cast_line(numbered, words, I.alias_grounded) if self.lean.compact
-                else cast_line(numbered, None, None, I.alias_grounded))
+        line = cast_line(numbered, words, lambda n, w: True, I.alias_grounded)
         tails = {}
         for c in story_chs:
             src = tail_from.get(c["chapter"])
@@ -702,8 +726,7 @@ class LeanRun:
                 if t == 0:
                     head = [tail_text(ch) for ch in tails] + [line]
                 else:
-                    head = ["Same numbered cast as before." if self.lean.compact
-                            else "Same cast as before."]
+                    head = ["Same cast as before."]
                 nums = ", ".join(str(g) for _, g in chunk)
                 user = "\n\n".join(head + [f"Who speaks in paragraphs: {nums}"])
                 acc = {"bad_rows": 0}
