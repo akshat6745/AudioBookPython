@@ -127,6 +127,8 @@ class LeanCLI(CLIRuntime):
             raise RuntimeError(f"claude CLI: {err.decode()[:200] or out[:200]!r}") from e
         if data.get("is_error"):
             raise RuntimeError(f"claude CLI: {str(data.get('result'))[:200]}")
+        if data.get("stop_reason") == "refusal":   # a declined reply: fail this turn clearly
+            raise RuntimeError(f"REFUSED by the model: {str(data.get('stop_details'))[:150]}")
         import haiku_lean as L
         cum = {"cost": float(data.get("total_cost_usd") or 0), "input": 0, "cache_read": 0,
                "cache_write": 0, "output": 0}

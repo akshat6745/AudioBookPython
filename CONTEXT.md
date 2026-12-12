@@ -167,3 +167,8 @@ Estimated effect of 1–5 (unmeasured): input 479k → 60–80k and output 115k 
 - Then `python3 scripts/ai_eval/lean_ledger.py` rebuilds `scripts/ai_eval/results/haiku-usage-ledger.md` (runs, tokens, list cost, /usage change per phase).
 - The 5-hour % counts ALL Claude Code use in the window, the interactive chat included, not only the Haiku runs.
 - Name run tags so the ledger groups them: `lean-no-pack`, `lean-no-session`, ... go to phase p4.
+
+## Status 2026-12-13 (end of autonomous session)
+- Final defaults and all measurements: `scripts/ai_eval/results/2026-12-13-haiku-lean.md`; cost ledger: `haiku-usage-ledger.md`.
+- Analysed locally with Haiku (outputs in downloads/ai_eval/haiku-cli/): The Shining (all 38 chapters, `the-shining.final`), WoK DB ch 1-38, Treasure Island ch 3-37, Sherlock ch 9-16, P&P ch 2-10, Haunting Adeline 5 chapters (test).
+- Next: import into local ai.sqlite? (not done); fix name-variant splits; production = API with thinking disabled + Batch API.

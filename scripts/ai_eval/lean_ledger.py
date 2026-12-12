@@ -43,6 +43,8 @@ PHASES = [  # (key, title, which runs)
      lambda n, tag: tag.startswith(("think-", "lean-v", "lean-all-8", "probe"))),
     ("p6", "Phase 6: thread notes on vs off on Way of Kings (new chapters)",
      lambda n, tag: tag.startswith("wok-threads")),
+    ("p7", "Phase 7: final settings on a whole new novel (The Shining)",
+     lambda n, tag: tag.startswith("final")),
     ("p4", "Phase 4: single-setting runs (one lean piece off)",
      lambda n, tag: tag.startswith("lean-")),
     ("px", "Other runs", lambda n, tag: True),
