@@ -86,7 +86,7 @@ def main():
         env = dict(kv.split("=", 1) for kv in rest)
         if kind == "prune-dry":
             env["EVAL_DRY"] = "1"
-        slug = f"{USER}/audiobook-ai-prune" + ("-dry" if kind == "prune-dry" else "")
+        slug = f"{USER}/audiobook-ai-prune-" + ("dry" if kind == "prune-dry" else "gpu")
         push(build, slug, "prune_eval.py", env, gpu=(kind == "prune-gpu"), internet=True,
              datasets=[PRUNE_DATASET], kernels=[CACHE_VLLM])
     else:
