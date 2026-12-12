@@ -298,8 +298,9 @@ def threads_block(shown: list[Thread], fresh: set, chapter_label) -> str:
 def resolve_thread(threads: dict, shown_ids: set, pick, label: str, name_words) -> tuple[str, str, str]:
     """(thread id, label, how) for one chapter's model output. `pick` is a
     listed id or 'new'. A listed id whose POV disagrees with the model's own
-    label is not trusted: the label decides. A new label equal to a known
-    thread's label (even one aged out of the list) revives that thread."""
+    label is not trusted: the label decides. A new label with the same
+    timeline and POV name as a known thread (even one aged out of the list)
+    continues that thread."""
     pick = str(pick or "").strip()
     label = (label or "").strip()
     if pick in shown_ids and pick in threads:
@@ -308,8 +309,10 @@ def resolve_thread(threads: dict, shown_ids: set, pick, label: str, name_words) 
             return t.id, t.label, "continued"
     key = norm_label(label) if label else ""
     if key and not key.startswith("/"):
+        tl = key.split("/")[1]
         for t in sorted(threads.values(), key=lambda t: -t.last):
-            if norm_label(t.label) == key:
+            # same timeline and the same POV name, whole or in part ("Watson" ~ "John H. Watson")
+            if norm_label(t.label).split("/")[1] == tl and same_pov(label, t.label, name_words):
                 return t.id, t.label, "revived" if t.id not in shown_ids else "matched"
     nums = [int(i[1:]) for i in threads if re.fullmatch(r"T\d+", i)]
     new_id = f"T{max(nums, default=0) + 1}"
@@ -456,7 +459,12 @@ class Unit:
 
 
 class LeanRun:
-    def __init__(self, ins, rt, chapters: list[dict], sink, lean: Lean):
+    def __init__(self, ins, rt, chapters: list[dict], sink, lean: Lean,
+                 seed: dict[int, dict] | None = None):
+        """`seed`: finished records of earlier chapters of this book (chapter ->
+        record) to continue from: their characters, storylines and speaker
+        tails are loaded, no call is made for them and they are not rewritten."""
+        self.seed = seed or {}
         self.ins, self.rt, self.sink = ins, rt, sink
         self.lean = lean.effective()
         self.chapters = chapters
@@ -806,6 +814,16 @@ class LeanRun:
         pending = []
         todo = []
         for c, w in zip(self.chapters, words):
+            r = self.seed.get(c["chapter"])
+            if r is not None and r.get("ok"):
+                self.records[c["chapter"]] = r
+                tail = []
+                if r.get("story"):
+                    self.cast_groups.append(r.get("characters") or [])
+                    sp = {int(k): v for k, v in (r.get("speakers") or {}).items()}
+                    tail = make_tail(c["paragraphs"], sp, I.quoted_paragraphs(c["paragraphs"]))
+                self.tails[c["chapter"]].set_result(tail)
+                continue
             if w < I.MIN_STORY_WORDS:   # front matter: no call, as production
                 rec = self.base(c)
                 rec.update(ok=True, summary="", sections=[], characters=[], mood_tags=[],

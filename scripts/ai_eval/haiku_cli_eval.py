@@ -183,7 +183,10 @@ async def amain(args):
         lean = lean_from_args(args).effective()
         rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput)
         with open(path, "w", encoding="utf-8") as sink:
-            await L.LeanRun(ins, rt, chapters, sink, lean).run()
+            seed = {}
+            if args.seed:   # continue a book: earlier finished chapters are loaded, not rerun
+                seed = {r["chapter"]: r for r in map(json.loads, open(args.seed, encoding="utf-8"))}
+            await L.LeanRun(ins, rt, chapters, sink, lean, seed).run()
         json.dump(rt.log, open(os.path.join(args.out, f"{name}.calls.json"), "w"), indent=0)
     else:
         rt = CLIRuntime(args.model, args.concurrency, R.InvalidOutput)
@@ -211,6 +214,7 @@ def main():
     ap.add_argument("--last", type=int, default=10 ** 9)
     ap.add_argument("--tag", default="", help="output name suffix, e.g. lean or lean-no-pack")
     ap.add_argument("--lean", action="store_true")
+    ap.add_argument("--seed", help="earlier lean .jsonl of this book to continue from")
     for flag in ("session", "big", "prompt-json", "compact", "effort-low", "pack", "threads"):
         ap.add_argument(f"--no-{flag}", action="store_true")
     ap.add_argument("--prev-summary", action="store_true")

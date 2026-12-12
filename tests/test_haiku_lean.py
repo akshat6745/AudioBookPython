@@ -411,3 +411,35 @@ def test_pack_with_one_bad_entry_reruns_only_that_chapter():
     assert out[1]["ok"] and out[2]["ok"]
     stories = [t for t in rt.turns if t["tag"].startswith("story")]
     assert len(stories) == 2          # the pack once, then chapter 2 alone: no retry turn
+
+
+def test_seeded_run_continues_storyline_and_cast_without_rerunning():
+    rt1 = Scripted()
+    first = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(pack=False), rt1)
+    rt2 = Scripted()
+    sink = io.StringIO()
+    chs = json.loads(json.dumps([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)]))
+    asyncio.run(L.LeanRun(I, rt2, chs, sink, L.Lean(pack=False), seed=first).run())
+    out = {r["chapter"]: r for r in map(json.loads, sink.getvalue().splitlines())}
+    assert list(out) == [3]                      # only the new chapter is run and written
+    story = [t for t in rt2.turns if t["tag"] == "story"]
+    assert len(story) == 1
+    u = story[0]["user"]
+    assert "Jim Hawkins" in u.split("The chapter.")[0]            # known cast loaded
+    assert "T1 Jim Hawkins/present" in u and "Livesey/present" in u   # storylines loaded
+    assert "Jim Hawkins at the stockade." in u                    # fresh note of chapter 1
+    assert out[3]["tail_from"] == 1                               # tail from the seeded chapter
+    assert "Long John Silver: “In the chest,”" in [t for t in rt2.turns
+                                                   if t["tag"] == "speakers"][0]["user"]
+
+
+def test_resolve_new_label_matches_thread_by_pov_name_and_timeline():
+    threads = {"T1": T("T1", "Watson/present", 12), "T2": T("T2", "Kaladin Stormblessed/present", 9),
+               "T3": T("T3", "Kaladin Stormblessed/flashback", 8)}
+    # The model wrote a fuller name for the same narrator: same storyline.
+    assert L.resolve_thread(threads, {"T1"}, "new", "John H. Watson/present", NW)[::2] == \
+        ("T1", "revived")
+    assert L.resolve_thread(threads, {"T1", "T2"}, "new", "Kaladin/flashback", NW)[0] == "T3"
+    # Another POV, or the same POV in another timeline, stays a new storyline.
+    assert L.resolve_thread(threads, set(), "new", "Dalinar Kholin/present", NW)[0] == "T4"
+    assert L.resolve_thread(threads, set(), "new", "Watson/flashback", NW)[0] == "T4"
