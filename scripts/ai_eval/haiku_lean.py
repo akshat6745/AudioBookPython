@@ -136,12 +136,24 @@ def rows_to_speakers(rows, numbered: list[dict]) -> tuple[dict, int]:
     return {"speakers": items}, bad
 
 
-def numbered_cast(merged: list[dict], here: set[str], limit: int) -> list[dict]:
-    """The speaker cast to number: this unit's characters first, so the cap
-    never pushes them out, then the rest in known-cast order."""
+def named_in_text(cast: list[dict], words: set[str] | None, named) -> list[dict]:
+    """The known characters this text names (name or alias, by `named`, the
+    rule the speaker guard uses: insights.grounded), in known-cast order.
+    No cap: a book can have any number of characters. The others stay in the
+    stored cast and come back the moment a chapter names them; leaving them
+    out of the prompt loses nothing, because the guards drop any name the
+    chapter's text doesn't contain anyway. With no words, the whole cast."""
+    if words is None:
+        return list(cast)
+    return [c for c in cast if any(named(n, words) for n in [c["name"], *c.get("aliases", [])])]
+
+
+def numbered_cast(merged: list[dict], here: set[str], words: set[str] | None, named) -> list[dict]:
+    """The speaker cast to number: this unit's characters first, then the
+    known characters its text names."""
     first = [c for c in merged if c["name"].lower() in here]
-    rest = [c for c in merged if c["name"].lower() not in here]
-    return (first + rest)[:limit]
+    rest = [c for c in named_in_text(merged, words, named) if c["name"].lower() not in here]
+    return first + rest
 
 
 MAX_ALIASES_SHOWN = 8   # = insights.MAX_ALIASES, all a merged character keeps
@@ -156,25 +168,16 @@ def shown_aliases(c: dict, words: set[str] | None, grounded) -> list[str]:
     return al[:MAX_ALIASES_SHOWN]
 
 
-def in_text_first(cast: list[dict], words: set[str] | None, grounded, limit: int) -> list[dict]:
-    """Characters whose name or an alias is in this text first, then the rest
-    in known-cast order, cut at `limit` (production keeps the first `limit`
-    known, so in a long book a returning character can fall off the list)."""
-    if words is None:
-        return cast[:limit]
-    hit = [c for c in cast if any(grounded(n, words) for n in [c["name"], *c.get("aliases", [])])]
-    ids = {id(c) for c in hit}
-    return (hit + [c for c in cast if id(c) not in ids])[:limit]
-
-
-def cast_line(cast: list[dict], words: set[str] | None = None, grounded=None,
-              limit: int = 60) -> str:
-    """The known-cast line of the lean story prompt."""
-    if not cast:
-        return "Known cast: (none yet)"
+def cast_line(cast: list[dict], words: set[str] | None = None, named=None, alias_ok=None) -> str:
+    """The known-cast line of the lean story prompt: the characters this text
+    names, each with up to 8 aliases (production: the first 60 known, 3
+    aliases each)."""
+    shown = named_in_text(cast, words, named)
+    if not shown:
+        return "Known cast: (none yet)" if not cast else "Known cast: (none named in this text)"
     out = []
-    for c in in_text_first(cast, words, grounded, limit):
-        al = shown_aliases(c, words, grounded)
+    for c in shown:
+        al = shown_aliases(c, words, alias_ok)
         out.append(f"{c['name']}" + (f" (also {', '.join(al)})" if al else ""))
     return "Known cast: " + "; ".join(out)
 
@@ -491,7 +494,7 @@ class LeanRun:
         I = self.ins
         first = unit.chs[0]["chapter"]
         unit_words = I.text_words([p for c in unit.chs for p in c["paragraphs"]])
-        head = [cast_line(cast, unit_words, I.alias_grounded, I.MAX_CAST_IN_PROMPT)]
+        head = [cast_line(cast, unit_words, I.grounded, I.alias_grounded)]
         shown_ids: set = set()
         if self.lean.threads:
             threads, fresh = fold_threads(self.records, self.order, first)
@@ -648,11 +651,9 @@ class LeanRun:
         here = {x["name"].lower() for c in story_chs for x in recs[c["chapter"]]["characters"]}
         merged = I.merge_characters([cast, *[recs[c["chapter"]]["characters"] for c in story_chs]])
         words = I.text_words([p for c in story_chs for p in c["paragraphs"]])
-        here |= {x["name"].lower() for x in merged
-                 if any(I.alias_grounded(n, words) for n in [x["name"], *x.get("aliases", [])])}
-        numbered = numbered_cast(merged, here, I.MAX_CAST_IN_PROMPT)
+        numbered = numbered_cast(merged, here, words, I.grounded)
         line = (numbered_cast_line(numbered, words, I.alias_grounded) if self.lean.compact
-                else cast_line(numbered, words, I.alias_grounded, I.MAX_CAST_IN_PROMPT))
+                else cast_line(numbered, None, None, I.alias_grounded))
         tails = {}
         for c in story_chs:
             src = tail_from.get(c["chapter"])

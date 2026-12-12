@@ -101,12 +101,13 @@ def test_story_from_compact_wrong_section_count_gives_none():
     assert st["sections"] is None
 
 
-def test_numbered_cast_puts_this_unit_first_under_the_cap():
-    merged = [{"name": f"Old{i}", "aliases": []} for i in range(5)] + \
-        [{"name": "New", "aliases": ["N"]}]
-    nc = L.numbered_cast(merged, {"new"}, 3)
-    assert [c["name"] for c in nc] == ["New", "Old0", "Old1"]
-    assert L.numbered_cast_line(nc).startswith("Numbered cast: 1 New (also N); 2 Old0")
+def test_numbered_cast_this_unit_first_then_named_known_characters():
+    merged = [{"name": f"Old{'abcde'[i]}", "aliases": []} for i in range(5)] + \
+        [{"name": "Szeth", "aliases": ["Truthless"]}, {"name": "New", "aliases": ["N"]}]
+    words = I.text_words(["Oldb met the Truthless."])
+    nc = L.numbered_cast(merged, {"new"}, words, I.grounded)
+    assert [c["name"] for c in nc] == ["New", "Oldb", "Szeth"]
+    assert L.numbered_cast_line(nc).startswith("Numbered cast: 1 New (also N); 2 Oldb")
 
 
 def test_pack_units():
@@ -357,18 +358,25 @@ def test_lean_run_cli_error_in_speakers_never_hangs_the_storyline():
     assert out[3]["ok"] and out[3]["speakers"]
 
 
-def test_cast_line_shows_up_to_8_aliases_in_text_first_and_keeps_returning_characters():
+def test_cast_line_no_cap_8_aliases_in_text_first():
     kal = {"name": "Kaladin", "aliases": ["Kal", "Lordling", "Captain", "Bridgeleader",
-                                          "Stormblessed", "Highmarshal", "Windrunner", "Kaladin Stormblessed"]}
+                                          "Stormblessed", "Highmarshal", "Windrunner",
+                                          "Kaladin Stormblessed"]}
     words = I.text_words(["“Stormblessed!” they shouted. Kaladin Stormblessed raised a hand."])
-    line = L.cast_line([kal], words, I.alias_grounded)
+    line = L.cast_line([kal], words, I.grounded, I.alias_grounded)
     shown = line.split("(also ")[1].rstrip(")").split(", ")
     assert len(shown) == 8 and shown[:2] == ["Stormblessed", "Kaladin Stormblessed"]
-    # Past the cap, a character this chapter names still makes the list.
-    cast = [{"name": f"Extra{i}", "aliases": []} for i in range(60)] + [
+    # 200 known characters: only the ones this text names are sent, however
+    # long ago they appeared; production's line keeps the first 60 known.
+    cast = [{"name": "Ex" + "abcdefghij"[i // 20] + "klmnopqrstuvwxyzabcd"[i % 20], "aliases": []}
+            for i in range(200)] + [
         {"name": "Szeth", "aliases": ["Truthless"]}]
-    words = I.text_words(["The Truthless walked in."])
-    assert "Szeth (also Truthless)" in L.cast_line(cast, words, I.alias_grounded, 60)
-    assert "Szeth" not in I._cast_line(cast)     # production's line drops him
-    nl = L.numbered_cast_line([kal], I.text_words(["Kal ran."]), I.alias_grounded)
-    assert nl.startswith("Numbered cast: 1 Kaladin (also Kal, Lordling")
+    words = I.text_words(["The Truthless walked in. Exhp bowed."])
+    assert L.cast_line(cast, words, I.grounded, I.alias_grounded) == \
+        "Known cast: Exhp; Szeth (also Truthless)"
+    assert "Szeth" not in I._cast_line(cast)
+    assert L.cast_line(cast, I.text_words(["Nobody."]), I.grounded, I.alias_grounded) == \
+        "Known cast: (none named in this text)"
+    # A full name the text uses only in part still counts (the guard's rule).
+    assert "Kaladin" in L.cast_line([{"name": "Kaladin Stormblessed", "aliases": []}],
+                                    I.text_words(["Kaladin ran."]), I.grounded, I.alias_grounded)
