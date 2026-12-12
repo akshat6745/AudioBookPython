@@ -1,0 +1,247 @@
+"""The Turing (sm75) vLLM fork's Docker image, run on Kaggle without Docker.
+
+Qwen4-35B-A3B needs kernels that stock vLLM only builds for Ampere and newer
+(bf16 sparse attention, Gated DeltaNet). github.com/weicj/vLLM-2080Ti-Definitive
+patches vLLM 0.34 for sm75 (2080 Ti / T10, the T4's generation) and publishes
+only a Docker image. Its compiled kernels are Python 3.12 modules; Kaggle runs
+3.13 and has no Docker, so: pull the public image layers from ghcr.io, unpack
+them to local disk (whiteouts applied) and run the image's own Python from
+there. Its glibc is used through a patched interpreter only when the host's is
+older (patchelf), so host tools (gcc for Triton, nvidia-smi) are untouched.
+
+    root = fetch(dest)          # download + unpack; returns the rootfs path
+    env = runtime_env(root)     # PATH has a `vllm` that runs the fork
+    probe(root, env)            # imports, flags, registry (CPU is enough)
+"""
+import concurrent.futures as cf
+import glob
+import json
+import os
+import shutil
+import subprocess
+import time
+import urllib.request
+
+IMAGE = "weicj/vllm-2080ti-definitive"
+TAG = os.environ.get("FORK_TAG", "v0.3.5-post5")
+SITE = "usr/local/lib/python3.12/dist-packages"
+ACCEPT = ",".join(["application/vnd.oci.image.manifest.v1+json",
+                   "application/vnd.docker.distribution.manifest.v2+json",
+                   "application/vnd.oci.image.index.v1+json",
+                   "application/vnd.docker.distribution.manifest.list.v2+json"])
+# glibc's own libraries: never taken from the image unless the whole process
+# runs on the image's loader.
+GLIBC = ("libc.so", "libm.so", "libpthread.so", "libdl.so", "librt.so", "ld-linux",
+         "libresolv.so", "libutil.so", "libnss_", "libanl.so", "libmvec.so", "libBrokenLocale")
+
+
+def _get(url, token, accept=None, dest=None, tries=5):
+    for attempt in range(1, tries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+                                                       **({"Accept": accept} if accept else {})})
+            with urllib.request.urlopen(req, timeout=120) as r:
+                if dest is None:
+                    return r.read()
+                with open(dest + ".part", "wb") as f:
+                    shutil.copyfileobj(r, f, 8 << 20)
+                os.replace(dest + ".part", dest)
+                return dest
+        except Exception as e:  # noqa: BLE001  (registry hiccup: retry)
+            if attempt == tries:
+                raise
+            print(f"ghcr {url[-40:]} attempt {attempt}: {type(e).__name__}: {e}", flush=True)
+            time.sleep(10 * attempt)
+
+
+def fetch(dest, threads=8):
+    """Download every layer in parallel, unpack them in order. Idempotent."""
+    root = os.path.join(dest, "root")
+    if os.path.exists(os.path.join(dest, "DONE")):
+        return root
+    t0 = time.time()
+    tok = json.loads(urllib.request.urlopen(
+        f"https://ghcr.io/token?scope=repository:{IMAGE}:pull", timeout=60).read())["token"]
+    man = json.loads(_get(f"https://ghcr.io/v2/{IMAGE}/manifests/{TAG}", tok, ACCEPT))
+    if "manifests" in man:  # multi-arch index: take linux/amd64
+        d = next(m["digest"] for m in man["manifests"]
+                 if m.get("platform", {}).get("architecture") == "amd64")
+        man = json.loads(_get(f"https://ghcr.io/v2/{IMAGE}/manifests/{d}", tok, ACCEPT))
+    layers = man["layers"]
+    os.makedirs(os.path.join(dest, "blobs"), exist_ok=True)
+    paths = [os.path.join(dest, "blobs", f"{i:03d}.tgz") for i in range(len(layers))]
+
+    def dl(i):
+        if not os.path.exists(paths[i]):
+            _get(f"https://ghcr.io/v2/{IMAGE}/blobs/{layers[i]['digest']}", tok, dest=paths[i])
+        return i
+
+    def listing(i):  # whiteouts this layer applies (to lower layers)
+        out = subprocess.run(["tar", "-tzf", paths[i]], capture_output=True, text=True).stdout
+        return [l for l in out.splitlines() if os.path.basename(l.rstrip("/")).startswith(".wh.")]
+
+    with cf.ThreadPoolExecutor(threads) as ex:
+        list(ex.map(dl, range(len(layers))))
+    gb = sum(l["size"] for l in layers) / 1e9
+    t_dl = time.time() - t0
+    with cf.ThreadPoolExecutor(4) as ex:
+        whiteouts = list(ex.map(listing, range(len(layers))))
+    shutil.rmtree(root, ignore_errors=True)
+    os.makedirs(root)
+    for i, p in enumerate(paths):
+        for w in whiteouts[i]:
+            parent, name = os.path.split(w.rstrip("/"))
+            target = os.path.join(root, parent)
+            if name == ".wh..wh..opq":          # opaque dir: drop lower contents
+                if os.path.isdir(target):
+                    for x in os.listdir(target):
+                        _rm(os.path.join(target, x))
+            else:
+                _rm(os.path.join(target, name[4:]))
+        subprocess.run(["tar", "-xzf", p, "-C", root, "--no-same-owner", "--exclude=dev/*",
+                        "--exclude=*/.wh.*", "--exclude=.wh.*"], check=True,
+                       stderr=subprocess.DEVNULL)
+    shutil.rmtree(os.path.join(dest, "blobs"))  # 10 GB, no longer needed
+    info = {"image": f"{IMAGE}:{TAG}", "layers": len(layers), "gb": round(gb, 2),
+            "download_s": round(t_dl), "total_s": round(time.time() - t0)}
+    json.dump(info, open(os.path.join(dest, "DONE"), "w"))
+    print("fork image " + json.dumps(info), flush=True)
+    return root
+
+
+def _rm(path):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.remove(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+def _glibc(path):
+    """Newest GLIBC_2.x symbol version a libc.so.6 defines, e.g. (2, 35)."""
+    import re
+    data = open(os.path.realpath(path), "rb").read()
+    vers = {(2, int(m.group(1))) for m in re.finditer(rb"GLIBC_2\.(\d+)", data)}
+    return max(vers) if vers else (0, 0)
+
+
+def runtime_env(root, mtp_meta=False):
+    """Env for subprocesses: a `vllm` (and `python3.12`) on PATH that run the
+    fork from `root`. mtp_meta: build the MTP draft's own embedding/lm_head on
+    the meta device (they are replaced by the target's after loading; saves
+    ~1 GB per GPU at startup), as the AutoRound checkpoint's patch does."""
+    base = os.path.dirname(root)
+    bindir, libdir, sitec = (os.path.join(base, d) for d in ("bin", "lib", "sitecustomize"))
+    for d in (bindir, libdir, sitec):
+        os.makedirs(d, exist_ok=True)
+    host_libc = "/lib/x86_64-linux-gnu/libc.so.6"
+    img_libc = os.path.join(root, "usr/lib/x86_64-linux-gnu/libc.so.6")
+    if not os.path.exists(img_libc):
+        img_libc = os.path.join(root, "lib/x86_64-linux-gnu/libc.so.6")
+    own_loader = _glibc(img_libc) > _glibc(host_libc)
+    # Image libraries the host lacks or has older, glibc itself only when the
+    # image's loader runs the process. Reached through the interpreter's RPATH,
+    # not LD_LIBRARY_PATH, so host tools (gcc for Triton) keep their own.
+    for src_dir in ("usr/lib/x86_64-linux-gnu", "lib/x86_64-linux-gnu"):
+        for p in glob.glob(os.path.join(root, src_dir, "*.so*")):
+            n = os.path.basename(p)
+            if any(n.startswith(g) for g in GLIBC) and not own_loader:
+                continue
+            link = os.path.join(libdir, n)
+            if not os.path.lexists(link) and os.path.exists(p):
+                os.symlink(os.path.realpath(p), link)
+    # A copy of the image's python, next to the original so it still finds its
+    # stdlib from its own path.
+    py = os.path.join(root, "usr/bin/python3.12-img")
+    if not os.path.exists(py):
+        if not shutil.which("patchelf"):
+            subprocess.run(["pip", "install", "-q", "patchelf"], check=True)
+        shutil.copy2(os.path.realpath(os.path.join(root, "usr/bin/python3.12")), py)
+        cmd = ["patchelf", "--force-rpath", "--set-rpath", libdir]
+        if own_loader:
+            ld = glob.glob(os.path.join(root, "usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2"))
+            cmd += ["--set-interpreter", os.path.realpath(ld[0])]
+        subprocess.run(cmd + [py], check=True)
+    site = os.path.join(root, SITE)
+    open(os.path.join(sitec, "sitecustomize.py"), "w").write(
+        "import site\n"
+        f"site.addsitedir({site!r})\n"
+        f"site.addsitedir({os.path.join(root, 'usr/lib/python3/dist-packages')!r})\n")
+    for name, args in (("python3.12", ""), ("vllm", "-m vllm.entrypoints.cli.main")):
+        w = os.path.join(bindir, name)
+        open(w, "w").write(f"#!/bin/sh\nexec {py} {args} \"$@\"\n")
+        os.chmod(w, 0o755)
+    cuda = os.path.join(root, "usr/local/cuda")
+    driver = [d for d in ("/usr/local/nvidia/lib64", "/usr/lib64-nvidia", "/usr/lib/x86_64-linux-gnu")
+              if os.path.isdir(d)]
+    env = {
+        "PATH": f"{bindir}:{cuda}/bin:{os.environ.get('PATH', '')}",
+        "PYTHONPATH": sitec,
+        "PYTHONNOUSERSITE": "1",
+        # Driver first (libcuda), then the image's CUDA and libraries.
+        "LD_LIBRARY_PATH": ":".join(driver + [f"{cuda}/lib64"]),
+        "CUDA_HOME": cuda,
+        "TRITON_PTXAS_PATH": f"{cuda}/bin/ptxas",
+        "VLLM_CACHE_ROOT": os.path.join(base, "cache"),
+        "HOME": os.path.join(base, "home"),
+    }
+    os.makedirs(env["HOME"], exist_ok=True)
+    if mtp_meta:
+        patch_mtp_meta(root)
+    env["FORK_OWN_LOADER"] = "1" if own_loader else "0"
+    return env
+
+
+def patch_mtp_meta(root):
+    """The AutoRound checkpoint's vllm-patch/mtp-meta-init.patch, applied to
+    the fork's copy. Returns True when both spots were patched."""
+    p = os.path.join(root, SITE, "vllm/models/qwen4_exp/nvidia/mtp.py")
+    src = open(p).read()
+    if "hq-meta" in src:
+        return True
+    a = "        self.embed_tokens = VocabParallelEmbedding(self.vocab_size, self.hidden_size)\n"
+    b = ("                self.lm_head = ParallelLMHead(\n")
+    if src.count(a) != 1 or src.count(b) != 1:
+        return False
+    src = src.replace(a, "        with torch.device(\"meta\"):  # hq-meta\n    " + a)
+    i = src.index(b)
+    j = src.index(")\n", i) + 2
+    block = src[i:j]
+    src = src[:i] + "                with torch.device(\"meta\"):  # hq-meta\n" + \
+        "".join("    " + l + "\n" for l in block.rstrip("\n").split("\n")) + src[j:]
+    open(p, "w").write(src)
+    for c in glob.glob(os.path.join(os.path.dirname(p), "__pycache__", "mtp.*.pyc")):
+        os.remove(c)
+    return True
+
+
+PROBE = r"""
+import json, sys, dataclasses
+out = {"python": sys.version.split()[0]}
+import torch, vllm, transformers
+out.update(torch=torch.__version__, vllm=vllm.__version__, transformers=transformers.__version__,
+           torch_cuda=torch.version.cuda)
+from vllm.model_executor.models.registry import ModelRegistry
+out["qwen4_arch"] = "Qwen4MoeForConditionalGeneration" in ModelRegistry.get_supported_archs()
+from vllm.engine.arg_utils import EngineArgs
+f = {x.name for x in dataclasses.fields(EngineArgs)}
+want = ("engram_config", "language_model_only", "speculative_config", "kernel_config",
+        "additional_config", "compilation_config", "kv_cache_dtype", "scheduling_policy")
+out["engine_args"] = {n: n in f for n in want}
+for m in ("vllm_sm75_flashqla", "humming", "vllm.models.qwen4_exp.nvidia.model",
+          "vllm.models.qwen4_exp.nvidia.mtp", "xgrammar"):
+    try:
+        __import__(m)
+        out[m] = "ok"
+    except Exception as e:
+        out[m] = f"{type(e).__name__}: {str(e)[:160]}"
+print("PROBE " + json.dumps(out))
+"""
+
+
+def probe(env, timeout=900):
+    r = subprocess.run(["python3.12", "-c", PROBE], capture_output=True, text=True,
+                       env={**os.environ, **env}, timeout=timeout)
+    for line in r.stdout.splitlines():
+        if line.startswith("PROBE "):
+            return json.loads(line[6:])
+    return {"error": (r.stderr or r.stdout)[-1500:]}

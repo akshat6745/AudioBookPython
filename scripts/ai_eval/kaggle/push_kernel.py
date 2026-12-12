@@ -7,6 +7,7 @@
     python push_kernel.py BUILD_DIR chat-dry|chat-gpu EVAL_MODELS=a,b  # chat comparison
     python push_kernel.py BUILD_DIR prune-dry|prune-gpu [KEY=VALUE ...]  # expert pruning
     python push_kernel.py BUILD_DIR speed-dry|speed-gpu [KEY=VALUE ...]  # layouts + whole shelf
+    python push_kernel.py BUILD_DIR qwen4-dry|qwen4-gpu [KEY=VALUE ...]  # Qwen4 on the sm75 fork
 
 vLLM's wheels come from the CPU cache notebook (no GPU quota). The eval
 notebooks have internet only to download model weights from Hugging Face,
@@ -26,6 +27,7 @@ DATASET = f"{USER}/audiobook-ai-eval-chapters"
 CACHE_VLLM = f"{USER}/audiobook-cache-vllm"
 PRUNE_DATASET = f"{USER}/audiobook-ai-prune"
 SPEED_DATASET = f"{USER}/audiobook-ai-speed"
+QWEN4_DATASET = f"{USER}/audiobook-ai-qwen4ar"
 
 
 def cache_model_id(key):
@@ -99,6 +101,15 @@ def main():
         slug = f"{USER}/audiobook-ai-speed-" + ("dry" if kind == "speed-dry" else "gpu")
         push(build, slug, "speed_eval.py", env, gpu=(kind == "speed-gpu"), internet=True,
              datasets=[SPEED_DATASET], kernels=[CACHE_VLLM])
+    elif kind in ("qwen4-dry", "qwen4-gpu"):
+        # Qwen4-35B-A3B speed-ups (qwen4_eval.py): the fork image and weights
+        # are downloaded in the session, so no vLLM wheels cache is attached.
+        env = dict(kv.split("=", 1) for kv in rest)
+        if kind == "qwen4-dry":
+            env["EVAL_DRY"] = "1"
+        slug = f"{USER}/audiobook-ai-qwen4-" + ("dry" if kind == "qwen4-dry" else "gpu")
+        push(build, slug, "qwen4_eval.py", env, gpu=(kind == "qwen4-gpu"), internet=True,
+             datasets=[QWEN4_DATASET])
     else:
         sys.exit(f"unknown kind {kind}")
 
