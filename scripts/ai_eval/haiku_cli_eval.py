@@ -87,6 +87,7 @@ class LeanCLI(CLIRuntime):
     def __init__(self, model, concurrency, invalid_exc, env_extra=None):
         super().__init__(model, concurrency, invalid_exc)
         self.env_extra = env_extra or {}
+        self.env_first, self.env_resume = {}, {}
         self.keep_replies = os.environ.get("LEAN_KEEP_REPLIES")
         self.log = []   # one entry per CLI call: tag, tokens, cost, seconds (this turn only)
         self.last = {}  # session -> its cumulative usage after the latest turn
@@ -95,6 +96,7 @@ class LeanCLI(CLIRuntime):
                    tag=""):
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
         env.update(self.env_extra)
+        env.update(self.env_resume if resume else self.env_first)
         cmd = ["claude", "-p", "--model", self.model, "--system-prompt", system, "--tools", "",
                "--strict-mcp-config", "--setting-sources", "", "--output-format", "json"]
         if session:
@@ -191,15 +193,20 @@ async def amain(args):
         sys.path.insert(0, HERE)
         import haiku_lean as L
         lean = lean_from_args(args).effective()
-        env_extra = {}
+        env_extra, env_first, env_resume = {}, {}, {}
         if args.max_thinking is not None:
             env_extra["MAX_THINKING_TOKENS"] = str(args.max_thinking)
         if lean.think_off:
-            env_extra["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+            # Measured: DISABLE_THINKING alone stops thinking in a session's first turn but
+            # not in a resumed one; MAX_THINKING_TOKENS=0 alone stops it in a resumed turn but
+            # not the first; both together left the first turn thinking. So one per turn kind.
+            env_first["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+            env_resume["MAX_THINKING_TOKENS"] = "0"
         for kv in args.env:   # e.g. --env CLAUDE_CODE_DISABLE_THINKING=1
             k, _, v = kv.partition("=")
             env_extra[k] = v
         rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput, env_extra)
+        rt.env_first, rt.env_resume = env_first, env_resume
         with open(path, "w", encoding="utf-8") as sink:
             seed = {}
             if args.seed:   # continue a book: earlier finished chapters are loaded, not rerun

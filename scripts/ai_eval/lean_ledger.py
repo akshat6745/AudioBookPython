@@ -39,6 +39,8 @@ PHASES = [  # (key, title, which runs)
      lambda n, tag: tag in ("baseline", "lean")),
     ("p3", "Phase 3: fixed lean on NEW chapters (continuing each book)",
      lambda n, tag: tag == "lean2"),
+    ("p5", "Phase 5: Haiku thinking on vs off (same prompt)",
+     lambda n, tag: tag.startswith(("think-", "lean-v", "lean-all-8", "probe"))),
     ("p4", "Phase 4: single-setting runs (one lean piece off)",
      lambda n, tag: tag.startswith("lean-")),
     ("px", "Other runs", lambda n, tag: True),

@@ -450,3 +450,16 @@ def test_prompt_rules_for_completeness_labels_captions_and_names():
     assert "list every named person" in sp and "never the word 'Narrator'" in sp
     assert "'Omniscient'" in sp and "[Copyright" in sp and "not a nickname or alias" in sp
     assert L.Lean().think_off is True and L.Lean(think_off=False).effective().think_off is False
+
+
+def test_single_chapter_entry_accepted_whatever_k_the_model_writes():
+    class WrongK(Scripted):
+        async def turn(self, system, user, **kw):
+            res = await super().turn(system, user, **kw)
+            if "Give the story analysis" in user:
+                for e in res["chapters"]:
+                    e["k"] = 14          # the model copied the chapter number from the title
+            return res
+    rt = WrongK()
+    out = run([chapter(1, CH1)], L.Lean(pack=False), rt)
+    assert out[1]["ok"] and len([t for t in rt.turns if t["tag"].startswith("story")]) == 1

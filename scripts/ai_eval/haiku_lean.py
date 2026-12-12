@@ -573,7 +573,9 @@ class LeanRun:
                     try:
                         k = int(e.get("k", 1))
                     except (TypeError, ValueError):
-                        continue
+                        k = 1
+                    if len(expect) == 1:     # one chapter asked: its entry whatever `k` says
+                        k = next(iter(expect))
                     if k not in expect or k in got:
                         continue
                     prod = story_from_compact(e) if self.lean.compact else {

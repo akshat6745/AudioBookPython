@@ -37,6 +37,14 @@
    "usage_5h_before_pct": null,
    "usage_5h_after_pct": null,
    "note": ""
+  },
+  "p5": {
+   "title": "Phase 5: Haiku thinking on vs off (TI ch 12-15, P&P ch 8-10 + probes on TI 7-11)",
+   "usage_5h_before_pct": 43,
+   "usage_5h_after_pct": 44,
+   "note": "",
+   "usage_week_before_pct": 22,
+   "usage_week_after_pct": 22
   }
  }
 }
