@@ -1,0 +1,357 @@
+"""haiku_lean (the Haiku-only lean eval mode): output conversion back to the
+production structures, and the storyline (thread) logic. No model calls: the
+runtime is a scripted fake.
+
+Run: python -m pytest tests/test_haiku_lean.py
+"""
+import asyncio
+import io
+import json
+import os
+import re
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "ai_eval"))
+import haiku_lean as L  # noqa: E402
+
+try:  # the eval copy of insights.py is identical; use it so no app imports are needed
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "ai_eval", "kaggle"))
+    os.environ.setdefault("EVAL_INPUT_ROOT", os.path.join(
+        os.path.dirname(__file__), "..", "downloads", "ai_eval", "qwen4ar", "input"))
+    import run_eval as R  # noqa: E402
+    I = R.load_insights()
+except Exception:  # pragma: no cover
+    from app.services.ai import insights as I  # noqa: E402
+
+
+# ── output conversion ────────────────────────────────────────────────────────
+
+CAST = [{"name": "Elizabeth Bennet", "aliases": ["Lizzy"]}, {"name": "Mr. Darcy", "aliases": []},
+        {"name": "Lady Catherine De Bourgh", "aliases": ["Lady Catherine"]}]
+
+
+def test_parse_json_text_fences_and_prose():
+    assert L.parse_json_text('```json\n{"s": [[1, 2]]}\n```') == {"s": [[1, 2]]}
+    assert L.parse_json_text('Here it is: {"a": 1} done') == {"a": 1}
+    with pytest.raises(ValueError):
+        L.parse_json_text('{"s": [[1, 2]')   # truncated
+    with pytest.raises(ValueError):
+        L.parse_json_text("no json")
+
+
+def test_rows_to_speakers_numbers_names_and_tone():
+    out, bad = L.rows_to_speakers(
+        [[3, 1], [4, 2, "angry 3 shout"], [5, "Mrs. Bennet"], [6, "3"], [7, 9], [8, True],
+         [9], "x", [10, None]], CAST)
+    assert bad == 5   # out of range, bool, too short, not a row, no speaker
+    assert out == {"speakers": [
+        {"p": 3, "name": "Elizabeth Bennet", "tone": "neutral"},
+        {"p": 4, "name": "Mr. Darcy", "tone": "angry 3 shout"},
+        {"p": 5, "name": "Mrs. Bennet", "tone": "neutral"},
+        {"p": 6, "name": "Lady Catherine De Bourgh", "tone": "neutral"}]}
+
+
+def test_compact_speakers_match_production_after_validation():
+    """The same answer in both formats gives the same speakers and delivery."""
+    prod = {"speakers": [{"p": 3, "name": "Elizabeth Bennet", "tone": "neutral"},
+                         {"p": 4, "name": "Mr. Darcy", "tone": "fear 2 whisper"},
+                         {"p": 99, "name": "Mr. Darcy", "tone": "neutral"}]}
+    compact, _ = L.rows_to_speakers([[3, 1], [4, 2, "fear 2 whisper"], [99, 2]], CAST)
+    d1, d2 = {}, {}
+    a = I.validate_speakers(prod, {3, 4}, d1)
+    b = I.validate_speakers(compact, {3, 4}, d2)
+    assert a == b == {3: "Elizabeth Bennet", 4: "Mr. Darcy"}
+    assert d1 == d2 == {3: {"emotion": "neutral", "intensity": 1, "volume": "normal"},
+                        4: {"emotion": "fear", "intensity": 2, "volume": "whisper"}}
+
+
+def test_cast_number_keeps_one_name_for_variants():
+    """A cast number resolves to the canonical name, so 'Lady Catherine' and
+    'Lady Catherine De Bourgh' can't split into two voices."""
+    out, _ = L.rows_to_speakers([[1, 3], [2, "Lady Catherine"]], CAST)
+    names = {it["name"] for it in out["speakers"]}
+    assert "Lady Catherine De Bourgh" in names
+    assert {I.canonical_speaker(n, CAST) for n in names} == {"Lady Catherine De Bourgh"}
+
+
+def test_story_from_compact_validates_to_production_structure():
+    entry = {"k": 1, "story": True, "summary": "Jim met Ben Gunn.",
+             "sections": ["Jim ran.", "He met Ben Gunn."], "moods": ["sea", "bogus"],
+             "cast": [["Ben Gunn", ["the man of the island"], "marooned pirate",
+                       "wild old voice", "male", "old", ["was marooned by Flint"]],
+                      ["Jim Hawkins", [], "narrator"],          # short row: padded
+                      "junk", [42]]}
+    st = I.validate_story(L.story_from_compact(entry), 2)
+    assert st["summary"] == "Jim met Ben Gunn."
+    assert st["sections"] == ["Jim ran.", "He met Ben Gunn."]
+    assert st["mood_tags"] == ["sea"]
+    assert st["story"] is True
+    ben, jim = st["characters"]
+    assert ben == {"name": "Ben Gunn", "aliases": ["the man of the island"],
+                   "role": "marooned pirate", "voice_hint": "wild old voice",
+                   "facts": ["was marooned by Flint"], "gender": "male", "age": "old"}
+    assert jim["name"] == "Jim Hawkins" and jim["facts"] == [] and "gender" not in jim
+
+
+def test_story_from_compact_wrong_section_count_gives_none():
+    st = I.validate_story(L.story_from_compact(
+        {"summary": "x", "sections": ["a"], "moods": [], "cast": []}), 2)
+    assert st["sections"] is None
+
+
+def test_numbered_cast_puts_this_unit_first_under_the_cap():
+    merged = [{"name": f"Old{i}", "aliases": []} for i in range(5)] + \
+        [{"name": "New", "aliases": ["N"]}]
+    nc = L.numbered_cast(merged, {"new"}, 3)
+    assert [c["name"] for c in nc] == ["New", "Old0", "Old1"]
+    assert L.numbered_cast_line(nc).startswith("Numbered cast: 1 New (also N); 2 Old0")
+
+
+def test_pack_units():
+    assert L.pack_units([None] * 6, [3000, 3000, 2000, 9500, 100, 100], 9000, 6) == \
+        [[0, 1, 2], [3], [4, 5]]
+    assert L.pack_units([None] * 4, [10] * 4, 9000, 2) == [[0, 1], [2, 3]]
+
+
+# ── threads ──────────────────────────────────────────────────────────────────
+
+NW = I._name_words
+
+
+def test_norm_label_and_same_pov():
+    assert L.norm_label(" Kaladin / Present ") == "kaladin/present"
+    assert L.norm_label("Kaladin") == "kaladin/present"
+    assert L.norm_label("Kal/FLASHBACK") == "kal/flashback"
+    assert L.norm_label("Szeth/someday") == "szeth/present"
+    assert L.same_pov("Shallan Davar/present", "Shallan/present", NW)
+    assert not L.same_pov("Kaladin/present", "Shallan/present", NW)
+
+
+def T(i, label, last, note=""):
+    return L.Thread(i, label, last, note)
+
+
+def test_resolve_continue_relabel_revive_new():
+    threads = {"T1": T("T1", "Kaladin/present", 12), "T2": T("T2", "Shallan/present", 11),
+               "T3": T("T3", "Szeth/past", 8)}
+    shown = {"T1", "T2"}
+    assert L.resolve_thread(threads, shown, "T1", "Kaladin/present", NW) == \
+        ("T1", "Kaladin/present", "continued")
+    # A listed id whose POV disagrees with the model's own label: the label decides.
+    assert L.resolve_thread(threads, shown, "T1", "Shallan/present", NW)[:2] == \
+        ("T2", "Shallan/present")
+    # An aged-out thread comes back by its label.
+    assert L.resolve_thread(threads, shown, "new", "Szeth / past", NW) == \
+        ("T3", "Szeth/past", "revived")
+    # Same POV, other timeline: a different storyline.
+    assert L.resolve_thread(threads, shown, "new", "Kaladin/flashback", NW) == \
+        ("T4", "Kaladin/flashback", "new")
+    # An id that wasn't shown can't be picked blindly.
+    assert L.resolve_thread(threads, shown, "T3", "", NW) == ("T4", "unknown/present", "new")
+    assert L.resolve_thread({}, set(), "T9", "Jim Hawkins/present", NW)[0] == "T1"
+
+
+def rec(ch, ok=True, tid=None, label="", note="", story=True):
+    return {"chapter": ch, "ok": ok, "story": story, "thread_id": tid,
+            "thread_label": label, "thread_note": note}
+
+
+def test_fold_threads_in_order_and_fresh():
+    order = [1, 2, 3, 4, 5]
+    records = {1: rec(1, tid="T1", label="Kaladin/present", note="a"),
+               2: rec(2, story=False),                       # front matter: counts as done
+               3: rec(3, tid="T2", label="Shallan/present", note="b"),
+               4: rec(4, tid="T1", label="Kaladin/present", note="c")}
+    threads, fresh = L.fold_threads(records, order, 5)
+    assert threads["T1"].last == 4 and threads["T1"].note == "c"
+    assert threads["T2"].last == 3
+    assert fresh == {"T1", "T2"}
+    assert [t.id for t in L.shown_threads(threads, fresh, 1)] == ["T1"]
+
+
+def test_fold_threads_ignores_later_chapters_spoiler_safe():
+    order = [1, 2, 3]
+    records = {1: rec(1, tid="T1", label="Jim/present", note="early"),
+               3: rec(3, tid="T1", label="Jim/present", note="LATER SECRET")}
+    threads, fresh = L.fold_threads(records, order, 2)
+    assert threads["T1"].note == "early" and threads["T1"].last == 1
+
+
+def test_fold_threads_gap_or_failure_makes_thread_stale():
+    order = [1, 2, 3, 4]
+    # Out of order: chapter 2 not analysed yet when 4 runs.
+    records = {1: rec(1, tid="T1", label="Jim/present", note="n1"),
+               3: rec(3, tid="T2", label="Livesey/present", note="n3")}
+    threads, fresh = L.fold_threads(records, order, 4)
+    assert fresh == {"T2"}            # T1 may have moved on in chapter 2
+    # A failed chapter in between is the same as a missing one.
+    records[2] = rec(2, ok=False)
+    _, fresh = L.fold_threads(records, order, 4)
+    assert fresh == {"T2"}
+    block = L.threads_block(L.shown_threads(threads, fresh), fresh, lambda c: f"ch {c}")
+    assert "n3" in block and "n1" not in block and "not analysed yet" in block
+
+
+def test_check_note_drops_ungrounded_names():
+    words = I.text_words(["Jim and the doctor hid in the stockade near the cove."])
+    keep = "Jim and Dr. Livesey are in the stockade; Livesey spoke last."
+    assert L.check_note(keep, words, ["Dr. Livesey"], I.fact_grounded, NW) == keep
+    # 'Silver' is in neither the text nor the cast: a carried-over error.
+    assert L.check_note("Jim is with Silver at the stockade.", words, ["Dr. Livesey"],
+                        I.fact_grounded, NW) == ""
+    assert len(L.check_note("Jim " * 400, words, [], I.fact_grounded, NW)) <= L.NOTE_CHARS
+
+
+def test_make_tail():
+    paras = ["He came in.", "“Hello,” said Jim.", "“Go away,” said Silver.", "The door shut."]
+    tail = L.make_tail(paras, {1: "Jim", 2: "Long John Silver"}, [1, 2])
+    assert tail == ["Jim: “Hello,” said Jim.", "Long John Silver: “Go away,” said Silver.",
+                    "(narration) The door shut."]
+    assert L.make_tail(paras[:3], {}, [1, 2])[-1].startswith("?: ")
+
+
+# ── whole runs against a scripted runtime ────────────────────────────────────
+
+def chapter(n, paras):
+    return {"book": "b", "chapter": n, "chapter_title": f"C{n}", "paragraphs": paras, "italic": []}
+
+
+FILL = " ".join(["The sea was grey and the wind blew over the island all day."] * 12) + \
+    " Long John Silver and Jim Hawkins watched."
+CH1 = [FILL, "“Where is the map?” asked Jim.", "“In the chest,” said Silver.",
+       "Silver closed the lid."]
+CH2 = [FILL + " Livesey walked to the stockade.", "“Hold the fort,” said Livesey."]
+CH3 = ["“And then?” Jim pressed him.", "“Then we sail,” said Silver.", FILL]
+
+
+class Scripted:
+    """Answers by what the prompt asks; records every turn. `labels` gives
+    each chapter's storyline by a word of its text."""
+
+    def __init__(self, fail_story_for=()):
+        self.turns = []
+        self.fail = set(fail_story_for)
+
+    async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
+                   tag=""):
+        self.turns.append({"tag": tag, "user": user, "session": session, "resume": resume,
+                           "effort": effort, "schema": schema is not None})
+        if "Give the story analysis" in user:
+            blocks = user.split("=== Chapter ")[1:] or [user]
+            entries = []
+            for k, b in enumerate(blocks, 1):
+                if any(w in b for w in self.fail):
+                    continue
+                pov = "Livesey" if "Livesey walked" in b else "Jim Hawkins"
+                entries.append({"k": k, "story": True, "summary": f"Summary {k}.",
+                                "sections": [], "moods": ["sea"],
+                                "cast": [["Jim Hawkins", ["Jim"], "boy", "", "male", "young", []],
+                                         ["Long John Silver", ["Silver"], "cook", "", "male",
+                                          "adult", []],
+                                         ["Livesey", [], "doctor", "", "male", "adult", []]],
+                                "thread": "new", "label": f"{pov}/present",
+                                "note": f"{pov} at the stockade."})
+            return {"chapters": entries}
+        if "Who speaks in paragraphs: " in user:
+            nums = [int(x) for x in user.rsplit("paragraphs: ", 1)[1].split(", ")]
+        else:
+            nums = [int(x) for x in re.findall(r"(?m)^\[(\d+)\] ", user)]
+        cast_line = next(line for line in user.split("\n\n") if line.startswith("Numbered cast"))
+        index = {name.split(" (also")[0]: int(num) for num, name in
+                 (x.split(" ", 1) for x in cast_line[len("Numbered cast: "):].split("; "))}
+        rows = []
+        for g in nums:
+            silver = next(n for name, n in index.items() if "Silver" in name)
+            rows.append([g, silver] if g % 2 == 0 else [g, "Jim"])
+        return {"s": rows}
+
+
+def run(chapters, lean, rt):
+    sink = io.StringIO()
+    asyncio.run(L.LeanRun(I, rt, json.loads(json.dumps(chapters)), sink, lean).run())
+    return {r["chapter"]: r for r in map(json.loads, sink.getvalue().splitlines())}
+
+
+def test_lean_run_threads_tail_and_production_shape():
+    rt = Scripted()
+    lean = L.Lean(pack=False)
+    out = run([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], lean, rt)
+    assert [out[c]["thread_label"] for c in (1, 2, 3)] == \
+        ["Jim Hawkins/present", "Livesey/present", "Jim Hawkins/present"]
+    assert out[1]["thread_id"] == out[3]["thread_id"] != out[2]["thread_id"]
+    assert out[3]["thread_how"] == "continued" or out[3]["thread_how"] == "matched"
+    # Chapter 3 opens mid-conversation: its speaker turn carries chapter 1's tail
+    # (same storyline), not chapter 2's.
+    sp3 = [t for t in rt.turns if t["tag"] == "speakers" and "And then?" not in t["user"]
+           and "Who speaks" in t["user"]][-1]["user"]
+    assert "the end of ch 1" in sp3 and "Long John Silver: “In the chest,”" in sp3
+    assert "Hold the fort" not in sp3
+    assert out[3]["tail_from"] == 1
+    # Production record shape: speakers keyed by str paragraph, delivery dicts.
+    assert out[1]["speakers"] == {"1": "Jim Hawkins", "2": "Long John Silver"}
+    assert out[1]["delivery"]["1"] == {"emotion": "neutral", "intensity": 1, "volume": "normal"}
+    assert out[3]["speaker_lines_missing"] == 0
+    # One session per chapter: story turn, then a resumed speaker turn; effort low.
+    s1 = [t for t in rt.turns if t["session"] == rt.turns[0]["session"]]
+    assert [t["resume"] for t in s1] == [False, True]
+    assert all(t["effort"] == "low" and not t["schema"] for t in rt.turns)
+
+
+def test_lean_run_failed_chapter_does_not_block_and_goes_stale():
+    rt = Scripted(fail_story_for={"Livesey walked"})
+    out = run([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False), rt)
+    assert out[2]["ok"] is False
+    assert out[3]["ok"] is True
+    # Chapter 2 failed, so chapter 1's storyline is stale for chapter 3: label
+    # only, no note and no tail.
+    st3 = [t for t in rt.turns if t["tag"] == "story" and "And then?" in t["user"]][0]["user"]
+    assert "not analysed yet" in st3 and "Jim Hawkins at the stockade." not in st3
+    assert out[3]["tail_from"] is None
+
+
+def test_lean_run_pack_left_out_chapter_runs_alone():
+    class Drop(Scripted):
+        dropped = False
+
+        async def turn(self, system, user, **kw):
+            res = await super().turn(system, user, **kw)
+            if "Give the story analysis" in user and "=== Chapter" in user and not Drop.dropped:
+                Drop.dropped = True
+                res["chapters"] = res["chapters"][:1]
+            return res
+    rt = Drop()
+    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(), rt)
+    assert out[1]["ok"] and out[2]["ok"]
+    stories = [t for t in rt.turns if t["tag"] == "story"]
+    assert len(stories) == 2 and "=== Chapter 2 ===" in stories[0]["user"]
+    # Paragraph numbers are global in the pack and map back per chapter.
+    assert out[1]["speakers"] == {"1": "Jim Hawkins", "2": "Long John Silver"}
+
+
+def test_lean_run_switches_off_to_production_calls():
+    rt = Scripted()
+    lean = L.Lean(session=False, prompt_json=True, compact=True, effort_low=False, pack=False,
+                  threads=False)
+    out = run([chapter(1, CH1)], lean, rt)
+    assert all(t["session"] is None and t["effort"] is None for t in rt.turns)
+    sp = [t for t in rt.turns if t["tag"] == "speakers"][0]["user"]
+    assert "[1] “Where is the map?”" in sp          # text sent again without a session
+    assert "thread_id" not in out[1]
+    assert L.Lean(prompt_json=False).effective().compact is False
+
+
+def test_lean_run_cli_error_in_speakers_never_hangs_the_storyline():
+    class Boom(Scripted):
+        async def turn(self, system, user, **kw):
+            if "Who speaks" in user and "Numbered cast" in user and not any(
+                    t["tag"] == "speakers" for t in self.turns):
+                self.turns.append({"tag": "speakers", "user": user, **kw})
+                raise RuntimeError("claude CLI: usage limit")
+            return await super().turn(system, user, **kw)
+    out = asyncio.run(asyncio.wait_for(asyncio.to_thread(
+        run, [chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False), Boom()),
+        timeout=10))
+    assert out[1]["speaker_parts_failed"] == 1 and out[1]["speakers"] == {}
+    assert out[3]["ok"] and out[3]["speakers"]

@@ -1,5 +1,10 @@
 """Run the production insights pass through the Claude CLI (Haiku) on local chapters.
 
+--lean runs the Haiku-only lean mode instead (haiku_lean.py); each piece can be
+switched off: --no-session --no-big --no-prompt-json --no-compact
+--no-effort-low --no-pack --no-threads, and --prev-summary switches one on.
+--first/--last pick a chapter range of the book.
+
 Same prompts, schemas and validation as the Kaggle runs (run_eval.run_book +
 insights.py from the eval dataset), so the output lines up with the Qwen
 results for the same chapters. Books come from the local dataset files only.
@@ -28,6 +33,7 @@ class CLIRuntime:
         self.limit = asyncio.Semaphore(concurrency)
         self.cwd = tempfile.mkdtemp(prefix="haiku_cli_eval_")
         self.calls = self.invalid = self.prompt_tokens = self.completion_tokens = 0
+        self.split = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}
         self.cost = self.latency = 0.0
         self.d1 = self.ai_db = None
 
@@ -60,11 +66,93 @@ class CLIRuntime:
             self.prompt_tokens += int(m.get("inputTokens", 0)) + int(m.get("cacheReadInputTokens", 0)) \
                 + int(m.get("cacheCreationInputTokens", 0))
             self.completion_tokens += int(m.get("outputTokens", 0))
+            add_split(self.split, m)
         out = data.get("structured_output")
         if not isinstance(out, dict):
             self.invalid += 1
             raise self.invalid_exc(f"no structured output: {str(data.get('result'))[:80]!r}")
         return out
+
+
+def add_split(split, m):
+    split["input"] += int(m.get("inputTokens", 0))
+    split["cache_read"] += int(m.get("cacheReadInputTokens", 0))
+    split["cache_write"] += int(m.get("cacheCreationInputTokens", 0))
+    split["output"] += int(m.get("outputTokens", 0))
+
+
+class LeanCLI(CLIRuntime):
+    """haiku_lean's runtime: turn() with optional session, effort and schema."""
+
+    def __init__(self, model, concurrency, invalid_exc):
+        super().__init__(model, concurrency, invalid_exc)
+        self.log = []   # one entry per CLI call: tag, tokens, cost, seconds
+
+    async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
+                   tag=""):
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        cmd = ["claude", "-p", "--model", self.model, "--system-prompt", system, "--tools", "",
+               "--strict-mcp-config", "--setting-sources", "", "--output-format", "json"]
+        if session:
+            cmd += ["--resume", session] if resume else ["--session-id", session]
+        else:
+            cmd += ["--no-session-persistence"]
+        if effort:
+            cmd += ["--effort", effort]
+        if schema is not None:
+            cmd += ["--json-schema", json.dumps(schema)]
+        async with self.limit:
+            t = time.time()
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, cwd=self.cwd, env=env, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            try:
+                out, err = await asyncio.wait_for(proc.communicate(user.encode()), timeout=600)
+            except asyncio.TimeoutError as e:
+                proc.kill()
+                self.calls += 1
+                raise self.invalid_exc("claude CLI timed out") from e
+            secs = time.time() - t
+            self.latency += secs
+        self.calls += 1
+        try:
+            data = json.loads(out)
+        except ValueError as e:
+            raise RuntimeError(f"claude CLI: {err.decode()[:200] or out[:200]!r}") from e
+        if data.get("is_error"):
+            raise RuntimeError(f"claude CLI: {str(data.get('result'))[:200]}")
+        cost = float(data.get("total_cost_usd") or 0)
+        self.cost += cost
+        entry = {"tag": tag, "session": bool(session), "resume": resume, "seconds": round(secs, 1),
+                 "cost": cost, "input": 0, "cache_read": 0, "cache_write": 0, "output": 0,
+                 "turns": data.get("num_turns")}
+        for m in (data.get("modelUsage") or {}).values():
+            self.prompt_tokens += int(m.get("inputTokens", 0)) + int(m.get("cacheReadInputTokens", 0)) \
+                + int(m.get("cacheCreationInputTokens", 0))
+            self.completion_tokens += int(m.get("outputTokens", 0))
+            add_split(self.split, m)
+            add_split(entry, m)
+        self.log.append(entry)
+        if schema is not None:
+            res = data.get("structured_output")
+            if not isinstance(res, dict):
+                self.invalid += 1
+                raise self.invalid_exc(f"no structured output: {str(data.get('result'))[:80]!r}")
+            return res
+        try:
+            import haiku_lean as L
+            return L.parse_json_text(data.get("result") or "")
+        except ValueError as e:
+            self.invalid += 1
+            raise self.invalid_exc(f"bad JSON: {e}; {str(data.get('result'))[-80:]!r}") from e
+
+
+def lean_from_args(args):
+    import haiku_lean as L
+    return L.Lean(session=not args.no_session, big=not args.no_big,
+                  prompt_json=not args.no_prompt_json, compact=not args.no_compact,
+                  effort_low=not args.no_effort_low, pack=not args.no_pack,
+                  threads=not args.no_threads, prev_summary=args.prev_summary)
 
 
 async def amain(args):
@@ -75,21 +163,35 @@ async def amain(args):
 
     ins = R.load_insights()
     rows = [json.loads(line) for line in open(args.chapters, encoding="utf-8")]
-    chapters = [r for r in rows if r["book"] == args.book]
+    chapters = [r for r in rows if r["book"] == args.book
+                and args.first <= r["chapter"] <= args.last]
     if not chapters:
         sys.exit(f"no chapters for {args.book}")
     os.makedirs(args.out, exist_ok=True)
-    rt = CLIRuntime(args.model, args.concurrency, R.InvalidOutput)
-    path = os.path.join(args.out, f"{args.book}.jsonl")
+    name = args.book + (f".{args.tag}" if args.tag else "")
+    path = os.path.join(args.out, f"{name}.jsonl")
     t = time.time()
     skipped = {}
-    with open(path, "w", encoding="utf-8") as sink:
-        await R.run_book(ins, rt, chapters, sink, skipped)
+    lean = None
+    if args.lean:
+        sys.path.insert(0, HERE)
+        import haiku_lean as L
+        lean = lean_from_args(args).effective()
+        rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput)
+        with open(path, "w", encoding="utf-8") as sink:
+            await L.LeanRun(ins, rt, chapters, sink, lean).run()
+        json.dump(rt.log, open(os.path.join(args.out, f"{name}.calls.json"), "w"), indent=0)
+    else:
+        rt = CLIRuntime(args.model, args.concurrency, R.InvalidOutput)
+        with open(path, "w", encoding="utf-8") as sink:
+            await R.run_book(ins, rt, chapters, sink, skipped)
     summary = {"model": args.model, "book": args.book, "chapters": len(chapters),
+               "lean": __import__("dataclasses").asdict(lean) if lean else None,
+               "tokens": rt.split,
                "seconds": round(time.time() - t, 1), "calls": rt.calls, "invalid": rt.invalid,
                "prompt_tokens": rt.prompt_tokens, "completion_tokens": rt.completion_tokens,
                "list_cost_usd": round(rt.cost, 4), "cloudflare_blocked": R.CLOUDFLARE_BLOCKED}
-    json.dump(summary, open(os.path.join(args.out, f"{args.book}.summary.json"), "w"), indent=1)
+    json.dump(summary, open(os.path.join(args.out, f"{name}.summary.json"), "w"), indent=1)
     print(json.dumps(summary, indent=1))
 
 
@@ -101,6 +203,13 @@ def main():
     ap.add_argument("--chapters", default=os.path.join(DS, "chapters.jsonl"))
     ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "downloads", "ai_eval", "haiku-cli"))
     ap.add_argument("--concurrency", type=int, default=3)
+    ap.add_argument("--first", type=int, default=0)
+    ap.add_argument("--last", type=int, default=10 ** 9)
+    ap.add_argument("--tag", default="", help="output name suffix, e.g. lean or lean-no-pack")
+    ap.add_argument("--lean", action="store_true")
+    for flag in ("session", "big", "prompt-json", "compact", "effort-low", "pack", "threads"):
+        ap.add_argument(f"--no-{flag}", action="store_true")
+    ap.add_argument("--prev-summary", action="store_true")
     asyncio.run(amain(ap.parse_args()))
 
 
