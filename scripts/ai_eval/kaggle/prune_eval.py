@@ -553,6 +553,7 @@ def main():
             except Exception as e:  # noqa: BLE001
                 SUMMARY["gpu"] = f"{type(e).__name__}: {e}"
         SUMMARY["total_seconds"] = round(time.time() - R.T0)
+        SUMMARY["cloudflare_requests_blocked"] = len(R.CLOUDFLARE_BLOCKED)
         save_summary()
         print("SUMMARY " + json.dumps(SUMMARY), flush=True)
 
@@ -641,6 +642,7 @@ def dry_run(ins, test, calib_books, cfg, model_path):
             and report["pruned_max_expert_id"] == KEEP[1] - 1
             and report["plugin"].endswith("1 True")
             and report["serve_flags"] == "True")
+    report["cloudflare_requests_blocked"] = len(R.CLOUDFLARE_BLOCKED)
     SUMMARY["dry"] = report
     save_summary()
     print(("DRY RUN OK " if good else "DRY RUN FAILED ") + json.dumps(report), flush=True)

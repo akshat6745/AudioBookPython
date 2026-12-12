@@ -41,6 +41,27 @@ import sys
 import time
 import types
 
+# ── No Cloudflare from an eval run ──────────────────────────────────────────
+# Books come only from the attached dataset files (exported once from the
+# local snapshot); production D1/R2 has request limits. Any lookup of a
+# Cloudflare host fails here and is counted (CLOUDFLARE_BLOCKED).
+import socket
+
+CLOUDFLARE_HOSTS = ("cloudflare.com", "cloudflarestorage.com", "workers.dev", "pages.dev")
+CLOUDFLARE_BLOCKED = []
+_getaddrinfo = socket.getaddrinfo
+
+
+def _guarded_getaddrinfo(host, *args, **kwargs):
+    h = (host.decode() if isinstance(host, bytes) else str(host or "")).lower().rstrip(".")
+    if any(h == d or h.endswith("." + d) for d in CLOUDFLARE_HOSTS):
+        CLOUDFLARE_BLOCKED.append(h)
+        raise OSError(f"blocked: eval runs never contact Cloudflare ({h})")
+    return _getaddrinfo(host, *args, **kwargs)
+
+
+socket.getaddrinfo = _guarded_getaddrinfo
+
 # ── Models ───────────────────────────────────────────────────────────────────
 # key -> (HF repo, extra vllm args, Workers AI rates (neurons per M in, out) or None)
 # A model's cache notebook saves it under /kaggle/working/<key>.
