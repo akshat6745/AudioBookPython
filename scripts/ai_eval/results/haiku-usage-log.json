@@ -25,10 +25,12 @@
    "note": ""
   },
   "p4": {
-   "title": "Phase 4: single-setting runs (one lean piece off)",
-   "usage_5h_before_pct": null,
-   "usage_5h_after_pct": null,
-   "note": ""
+   "title": "Phase 4: all lean settings on, then each one off (TI ch 3-6, P&P ch 2-7)",
+   "usage_5h_before_pct": 35,
+   "usage_5h_after_pct": 39,
+   "note": "chat open during runs",
+   "usage_week_before_pct": 20,
+   "usage_week_after_pct": 21
   },
   "px": {
    "title": "Other runs",

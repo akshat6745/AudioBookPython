@@ -13,6 +13,7 @@ own switch (Lean) so a quality drop can be traced to one of them:
   compact      numbered cast, rows [p, cast#, tone], cast as arrays; converted
                back here to the production structures (needs prompt_json)
   effort_low   --effort low
+  think_off    CLAUDE_CODE_DISABLE_THINKING=1 (Haiku's hidden thinking was 70% of output tokens)
   pack         consecutive small chapters in one unit (PACK_WORDS)
   threads      storyline (thread) notes in the story prompt, and the tail of
                the same storyline's last chapter for the speaker pass
@@ -58,6 +59,7 @@ class Lean:
     prompt_json: bool = True
     compact: bool = True
     effort_low: bool = True
+    think_off: bool = True   # CLAUDE_CODE_DISABLE_THINKING=1: thinking was ~70% of output cost
     pack: bool = True
     threads: bool = True
     prev_summary: bool = False
@@ -362,7 +364,9 @@ def system_prompt(ins, lean: Lean) -> str:
            if lean.session else "Other messages ask who speaks in given paragraphs. ")
         + "Reply with JSON only: no prose, no code fences.",
         "STORY ANALYSIS (one entry per chapter, k = its chapter marker number, 1 when there "
-        "is a single chapter):\n" + _body(ins.STORY_SYSTEM) + ins.CASTING_SYSTEM,
+        "is a single chapter):\n" + _body(ins.STORY_SYSTEM) + ins.CASTING_SYSTEM
+        + "\n- Be complete: list every named person in the text, minor ones too (servants, crew, "
+        "a named child), not only the main cast. Go through the text name by name.",
     ]
     if lean.threads:
         parts.append(
@@ -376,7 +380,10 @@ def system_prompt(ins, lean: Lean) -> str:
             "set earlier than the main story, told inside it (headings like 'NINE YEARS AGO'); "
             "past = an earlier period shown on its own, like a prologue years before. Keep a "
             "storyline's label the same from chapter to chapter. POV name = the fullest name "
-            "of the character the narration follows (the narrator, for a first-person story).\n"
+            "of the character the narration follows. First-person story: the narrator's name as the "
+            "text gives it (never the word 'Narrator'); only if it is never given, 'Narrator'. "
+            "Told from outside any one character, or moving between several characters within a "
+            "scene: 'Omniscient'.\n"
             "- note: at most 80 words on where this chapter ENDS: who is present, where, what "
             "is going on, who spoke last. Only names from this text.")
     speaker = ins.SPEAKER_SYSTEM.replace(" Reply with JSON only.", "")
@@ -385,6 +392,9 @@ def system_prompt(ins, lean: Lean) -> str:
                     "in this conversation; the request lists the numbers to attribute.")
     parts.append("SPEAKERS:\n" + speaker + ins.DELIVERY_SYSTEM
                  + " Lines marked as context (the end of an earlier chapter) are never attributed."
+                 + " Give a character's main name from the cast list, not a nickname or alias."
+                 + " A quoted caption, a bracketed note such as [Copyright ...] and a chapter title "
+                 "are not speech: leave them out."
                  + " A speaker the text does not name gets a short description from the text "
                  "('the talkative slave', 'a soldier'), never a cast name the text doesn't give "
                  "them. An epigraph (a quotation set before the chapter's story, often followed "

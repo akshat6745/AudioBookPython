@@ -2,7 +2,7 @@
 
 --lean runs the Haiku-only lean mode instead (haiku_lean.py); each piece can be
 switched off: --no-session --no-big --no-prompt-json --no-compact
---no-effort-low --no-pack --no-threads, and --prev-summary switches one on.
+--no-effort-low --no-pack --no-threads, and --prev-summary/--think switch one on.
 --first/--last pick a chapter range of the book.
 
 Same prompts, schemas and validation as the Kaggle runs (run_eval.run_book +
@@ -84,14 +84,17 @@ def add_split(split, m):
 class LeanCLI(CLIRuntime):
     """haiku_lean's runtime: turn() with optional session, effort and schema."""
 
-    def __init__(self, model, concurrency, invalid_exc):
+    def __init__(self, model, concurrency, invalid_exc, env_extra=None):
         super().__init__(model, concurrency, invalid_exc)
+        self.env_extra = env_extra or {}
+        self.keep_replies = os.environ.get("LEAN_KEEP_REPLIES")
         self.log = []   # one entry per CLI call: tag, tokens, cost, seconds (this turn only)
         self.last = {}  # session -> its cumulative usage after the latest turn
 
     async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
                    tag=""):
         env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env.update(self.env_extra)
         cmd = ["claude", "-p", "--model", self.model, "--system-prompt", system, "--tools", "",
                "--strict-mcp-config", "--setting-sources", "", "--output-format", "json"]
         if session:
@@ -137,7 +140,14 @@ class LeanCLI(CLIRuntime):
         for k in self.split:
             self.split[k] += d[k]
         self.log.append({"tag": tag, "session": session, "resume": resume, "delta": True,
-                         "seconds": round(secs, 1), **d, "turns": data.get("num_turns")})
+                         "seconds": round(secs, 1), **d, "turns": data.get("num_turns"),
+                         "thinking_raw": ((data.get("usage") or {}).get("output_tokens_details")
+                                          or {}).get("thinking_tokens"),
+                         "stop_reason": data.get("stop_reason"),
+                         "reply_chars": len(data.get("result") or "")})
+        if self.keep_replies:   # raw replies, to see what the output tokens are spent on
+            with open(self.keep_replies, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"tag": tag, "reply": data.get("result")}, ensure_ascii=False) + "\n")
         if schema is not None:
             res = data.get("structured_output")
             if not isinstance(res, dict):
@@ -155,7 +165,7 @@ def lean_from_args(args):
     import haiku_lean as L
     return L.Lean(session=not args.no_session, big=not args.no_big,
                   prompt_json=not args.no_prompt_json, compact=not args.no_compact,
-                  effort_low=not args.no_effort_low, pack=not args.no_pack,
+                  effort_low=not args.no_effort_low, think_off=not args.think, pack=not args.no_pack,
                   threads=not args.no_threads, prev_summary=args.prev_summary)
 
 
@@ -181,7 +191,15 @@ async def amain(args):
         sys.path.insert(0, HERE)
         import haiku_lean as L
         lean = lean_from_args(args).effective()
-        rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput)
+        env_extra = {}
+        if args.max_thinking is not None:
+            env_extra["MAX_THINKING_TOKENS"] = str(args.max_thinking)
+        if lean.think_off:
+            env_extra["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+        for kv in args.env:   # e.g. --env CLAUDE_CODE_DISABLE_THINKING=1
+            k, _, v = kv.partition("=")
+            env_extra[k] = v
+        rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput, env_extra)
         with open(path, "w", encoding="utf-8") as sink:
             seed = {}
             if args.seed:   # continue a book: earlier finished chapters are loaded, not rerun
@@ -194,6 +212,7 @@ async def amain(args):
             await R.run_book(ins, rt, chapters, sink, skipped)
     summary = {"model": args.model, "book": args.book, "chapters": len(chapters),
                "lean": __import__("dataclasses").asdict(lean) if lean else None,
+               "max_thinking": args.max_thinking if lean else None, "env": args.env if lean else None,
                "tokens": rt.split,
                "seconds": round(time.time() - t, 1), "calls": rt.calls, "invalid": rt.invalid,
                "prompt_tokens": rt.prompt_tokens, "completion_tokens": rt.completion_tokens,
@@ -214,10 +233,14 @@ def main():
     ap.add_argument("--last", type=int, default=10 ** 9)
     ap.add_argument("--tag", default="", help="output name suffix, e.g. lean or lean-no-pack")
     ap.add_argument("--lean", action="store_true")
+    ap.add_argument("--max-thinking", type=int, default=None,
+                    help="MAX_THINKING_TOKENS for the CLI (0 = off); unset = CLI default")
+    ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the claude CLI")
     ap.add_argument("--seed", help="earlier lean .jsonl of this book to continue from")
     for flag in ("session", "big", "prompt-json", "compact", "effort-low", "pack", "threads"):
         ap.add_argument(f"--no-{flag}", action="store_true")
     ap.add_argument("--prev-summary", action="store_true")
+    ap.add_argument("--think", action="store_true", help="leave Haiku's thinking on (lean default: off)")
     asyncio.run(amain(ap.parse_args()))
 
 

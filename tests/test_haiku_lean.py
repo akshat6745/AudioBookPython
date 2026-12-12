@@ -443,3 +443,10 @@ def test_resolve_new_label_matches_thread_by_pov_name_and_timeline():
     # Another POV, or the same POV in another timeline, stays a new storyline.
     assert L.resolve_thread(threads, set(), "new", "Dalinar Kholin/present", NW)[0] == "T4"
     assert L.resolve_thread(threads, set(), "new", "Watson/flashback", NW)[0] == "T4"
+
+
+def test_prompt_rules_for_completeness_labels_captions_and_names():
+    sp = L.system_prompt(I, L.Lean())
+    assert "list every named person" in sp and "never the word 'Narrator'" in sp
+    assert "'Omniscient'" in sp and "[Copyright" in sp and "not a nickname or alias" in sp
+    assert L.Lean().think_off is True and L.Lean(think_off=False).effective().think_off is False
