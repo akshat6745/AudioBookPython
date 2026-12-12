@@ -61,7 +61,7 @@ class Lean:
     effort_low: bool = True
     think_off: bool = True   # CLAUDE_CODE_DISABLE_THINKING=1: thinking was ~70% of output cost
     pack: bool = True
-    threads: bool = True
+    threads: bool = False    # measured: no gain, and worse speakers on Way of Kings (opt in)
     prev_summary: bool = False
 
     def effective(self) -> "Lean":

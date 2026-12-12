@@ -274,7 +274,7 @@ def run(chapters, lean, rt):
 
 def test_lean_run_threads_tail_and_production_shape():
     rt = Scripted()
-    lean = L.Lean(pack=False)
+    lean = L.Lean(pack=False, threads=True)
     out = run([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], lean, rt)
     assert [out[c]["thread_label"] for c in (1, 2, 3)] == \
         ["Jim Hawkins/present", "Livesey/present", "Jim Hawkins/present"]
@@ -299,7 +299,7 @@ def test_lean_run_threads_tail_and_production_shape():
 
 def test_lean_run_failed_chapter_does_not_block_and_goes_stale():
     rt = Scripted(fail_story_for={"Livesey walked"})
-    out = run([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False), rt)
+    out = run([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False, threads=True), rt)
     assert out[2]["ok"] is False
     assert out[3]["ok"] is True
     # Chapter 2 failed, so chapter 1's storyline is stale for chapter 3: label
@@ -320,7 +320,7 @@ def test_lean_run_pack_left_out_chapter_runs_alone():
                 res["chapters"] = res["chapters"][:1]
             return res
     rt = Drop()
-    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(), rt)
+    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(threads=True), rt)
     assert out[1]["ok"] and out[2]["ok"]
     stories = [t for t in rt.turns if t["tag"] == "story"]
     assert len(stories) == 2 and "=== Chapter 2 ===" in stories[0]["user"]
@@ -330,8 +330,7 @@ def test_lean_run_pack_left_out_chapter_runs_alone():
 
 def test_lean_run_switches_off_to_production_calls():
     rt = Scripted()
-    lean = L.Lean(session=False, prompt_json=True, compact=True, effort_low=False, pack=False,
-                  threads=False)
+    lean = L.Lean(session=False, prompt_json=True, compact=True, effort_low=False, pack=False)
     out = run([chapter(1, CH1)], lean, rt)
     assert all(t["session"] is None and t["effort"] is None for t in rt.turns)
     sp = [t for t in rt.turns if t["tag"] == "speakers"][0]["user"]
@@ -349,7 +348,7 @@ def test_lean_run_cli_error_in_speakers_never_hangs_the_storyline():
                 raise RuntimeError("claude CLI: usage limit")
             return await super().turn(system, user, **kw)
     out = asyncio.run(asyncio.wait_for(asyncio.to_thread(
-        run, [chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False), Boom()),
+        run, [chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)], L.Lean(pack=False, threads=True), Boom()),
         timeout=10))
     assert out[1]["speaker_parts_failed"] == 1 and out[1]["speakers"] == {}
     assert out[3]["ok"] and out[3]["speakers"]
@@ -407,7 +406,7 @@ def test_pack_with_one_bad_entry_reruns_only_that_chapter():
                 res["chapters"][1]["summary"] = ""      # invalid story entry
             return res
     rt = Bad()
-    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(), rt)
+    out = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(threads=True), rt)
     assert out[1]["ok"] and out[2]["ok"]
     stories = [t for t in rt.turns if t["tag"].startswith("story")]
     assert len(stories) == 2          # the pack once, then chapter 2 alone: no retry turn
@@ -415,11 +414,11 @@ def test_pack_with_one_bad_entry_reruns_only_that_chapter():
 
 def test_seeded_run_continues_storyline_and_cast_without_rerunning():
     rt1 = Scripted()
-    first = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(pack=False), rt1)
+    first = run([chapter(1, CH1), chapter(2, CH2)], L.Lean(pack=False, threads=True), rt1)
     rt2 = Scripted()
     sink = io.StringIO()
     chs = json.loads(json.dumps([chapter(1, CH1), chapter(2, CH2), chapter(3, CH3)]))
-    asyncio.run(L.LeanRun(I, rt2, chs, sink, L.Lean(pack=False), seed=first).run())
+    asyncio.run(L.LeanRun(I, rt2, chs, sink, L.Lean(pack=False, threads=True), seed=first).run())
     out = {r["chapter"]: r for r in map(json.loads, sink.getvalue().splitlines())}
     assert list(out) == [3]                      # only the new chapter is run and written
     story = [t for t in rt2.turns if t["tag"] == "story"]
@@ -461,5 +460,12 @@ def test_single_chapter_entry_accepted_whatever_k_the_model_writes():
                     e["k"] = 14          # the model copied the chapter number from the title
             return res
     rt = WrongK()
-    out = run([chapter(1, CH1)], L.Lean(pack=False), rt)
+    out = run([chapter(1, CH1)], L.Lean(pack=False, threads=True), rt)
     assert out[1]["ok"] and len([t for t in rt.turns if t["tag"].startswith("story")]) == 1
+
+
+def test_defaults_are_the_measured_best_settings():
+    d = L.Lean()
+    assert (d.session, d.big, d.prompt_json, d.compact, d.effort_low, d.think_off, d.pack) == \
+        (True,) * 7
+    assert d.threads is False and d.prev_summary is False

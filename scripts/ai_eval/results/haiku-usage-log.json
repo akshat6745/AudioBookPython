@@ -45,6 +45,14 @@
    "note": "",
    "usage_week_before_pct": 22,
    "usage_week_after_pct": 22
+  },
+  "p6": {
+   "title": "Phase 6: thread notes on vs off, WoK database ch 34-38",
+   "usage_5h_before_pct": 45,
+   "usage_5h_after_pct": 45,
+   "note": "",
+   "usage_week_before_pct": 22,
+   "usage_week_after_pct": 22
   }
  }
 }

@@ -2,7 +2,7 @@
 
 --lean runs the Haiku-only lean mode instead (haiku_lean.py); each piece can be
 switched off: --no-session --no-big --no-prompt-json --no-compact
---no-effort-low --no-pack --no-threads, and --prev-summary/--think switch one on.
+--no-effort-low --no-pack; --threads, --prev-summary and --think switch one on.
 --first/--last pick a chapter range of the book.
 
 Same prompts, schemas and validation as the Kaggle runs (run_eval.run_book +
@@ -168,7 +168,7 @@ def lean_from_args(args):
     return L.Lean(session=not args.no_session, big=not args.no_big,
                   prompt_json=not args.no_prompt_json, compact=not args.no_compact,
                   effort_low=not args.no_effort_low, think_off=not args.think, pack=not args.no_pack,
-                  threads=not args.no_threads, prev_summary=args.prev_summary)
+                  threads=args.threads, prev_summary=args.prev_summary)
 
 
 async def amain(args):
@@ -244,9 +244,10 @@ def main():
                     help="MAX_THINKING_TOKENS for the CLI (0 = off); unset = CLI default")
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the claude CLI")
     ap.add_argument("--seed", help="earlier lean .jsonl of this book to continue from")
-    for flag in ("session", "big", "prompt-json", "compact", "effort-low", "pack", "threads"):
+    for flag in ("session", "big", "prompt-json", "compact", "effort-low", "pack"):
         ap.add_argument(f"--no-{flag}", action="store_true")
     ap.add_argument("--prev-summary", action="store_true")
+    ap.add_argument("--threads", action="store_true", help="storyline notes and tails (lean default: off)")
     ap.add_argument("--think", action="store_true", help="leave Haiku's thinking on (lean default: off)")
     asyncio.run(amain(ap.parse_args()))
 
