@@ -438,7 +438,7 @@ def test_resolve_new_label_matches_thread_by_pov_name_and_timeline():
                "T3": T("T3", "Kaladin Stormblessed/flashback", 8)}
     # The model wrote a fuller name for the same narrator: same storyline.
     assert L.resolve_thread(threads, {"T1"}, "new", "John H. Watson/present", NW)[::2] == \
-        ("T1", "revived")
+        ("T1", "matched")
     assert L.resolve_thread(threads, {"T1", "T2"}, "new", "Kaladin/flashback", NW)[0] == "T3"
     # Another POV, or the same POV in another timeline, stays a new storyline.
     assert L.resolve_thread(threads, set(), "new", "Dalinar Kholin/present", NW)[0] == "T4"
