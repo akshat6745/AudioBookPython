@@ -447,6 +447,22 @@ def test_claude_cli_chat_uses_the_subscription_not_the_api(monkeypatch):
     assert isinstance(get_chat_provider(), ClaudeCLIChat)
 
 
+def test_a_matched_passage_comes_with_the_one_before_it(env, monkeypatch):
+    """The scene's set-up (the passage before a match) reaches the model too:
+    the match alone starts mid-scene."""
+    d1, chat = env
+    fill = " ".join(["The hall was quiet and the lamps burned low."] * 17)   # ~150 words
+    text = {**TEXT, 2: [f"The dying king pressed a black orb into her hand. Keep this safe. {fill}",
+                        f"Tell my brother to find the hidden words, he whispered to Mara. {fill}",
+                        f"{fill} Later the rain stopped over Vell."]}
+    monkeypatch.setattr(ai_api, "_read_paragraphs", lambda key: tuple(text[int(key[1:])]))
+    _at(d1, 3, 0)
+    _ask("Who whispered about the hidden words?")
+    sent = _sent(chat)
+    assert "Tell my brother to find the hidden words" in sent
+    assert "pressed a black orb into her hand" in sent
+
+
 def test_a_rare_word_finds_its_passage_despite_common_words(env, monkeypatch):
     """"earring" is in one passage; the common words of the question match
     many others. The rare word's passage must reach the model."""

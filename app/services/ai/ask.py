@@ -15,6 +15,7 @@ current chapter up to the paragraph they're on). Steps, first answer wins:
 from __future__ import annotations
 
 import asyncio
+import bisect
 import hashlib
 from array import array
 import json
@@ -33,6 +34,7 @@ FTS_ROWS_PER_INSERT = 25  # 4 params each: D1 allows 100 bound params per query
 RETRIEVE = 6  # passages of ~CHUNK_WORDS words
 CHUNK_WORDS = 150
 CHUNK_MAX_WORDS = 300
+PASSAGE_BEFORE = 1  # passages of context sent before each matched one
 CANDIDATES = 15  # per ranking, before fusing
 NOTES = 4  # section summaries shown as "relevant notes"
 RRF_K = 60
@@ -603,8 +605,14 @@ async def passages(ai_db, d1, novel_id: str, hits: list[dict], pos: Position,
         skip = epigraph_indexes(italics.get(ch, set()), len(paras)) if skip_epigraphs else set()
         last = len(paras) - 1 if ch < pos.chapter else min(len(paras) - 1, pos.paragraph)
         spans: list[list[int]] = []
+        # Each passage comes with the one before it: a match often starts
+        # mid-scene ("Tell my brother..." after the line that set it up).
+        starts = [a for a, _ in chunk_ranges(paras)]
         for lo, hi in sorted({(int(h["start_index"]), int(h["end_index"]))
                               for h in hits if h["chapter_number"] == ch}):
+            k = bisect.bisect_left(starts, lo)
+            if PASSAGE_BEFORE and k >= PASSAGE_BEFORE:
+                lo = starts[k - PASSAGE_BEFORE]
             hi = min(hi, last)
             if lo > hi:
                 continue
