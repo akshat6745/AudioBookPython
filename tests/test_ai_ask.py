@@ -387,6 +387,24 @@ def test_claude_chat_provider_sends_thinking_off_and_prices_the_call():
     assert usage.provider == "anthropic" and abs(usage.usd - 0.0005) < 1e-9
 
 
+def test_chat_provider_is_local_unless_claude_is_chosen(monkeypatch):
+    """AI_CHAT_PROVIDER picks who answers: the local model by default, Claude
+    only when set to anthropic (with its configured model)."""
+    from app.core.settings import settings
+    from app.services.ai.provider import AnthropicChat, OpenAICompatChat, get_chat_provider
+
+    monkeypatch.setattr(settings, "AI_CHAT_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setattr(settings, "AI_CHAT_PROVIDER", "local")
+    assert isinstance(get_chat_provider(), OpenAICompatChat)
+    monkeypatch.setattr(settings, "AI_CHAT_PROVIDER", "anthropic")
+    monkeypatch.setattr(settings, "AI_CHAT_CLAUDE_MODEL", "claude-sonnet-5-5")
+    chat = get_chat_provider()
+    assert isinstance(chat, AnthropicChat) and chat.model == "claude-sonnet-5-5"
+    monkeypatch.setattr(settings, "AI_CHAT_PROVIDER", "local")
+    monkeypatch.setattr(settings, "AI_CHAT_URL", None)
+    assert get_chat_provider() is None
+
+
 def test_a_rare_word_finds_its_passage_despite_common_words(env, monkeypatch):
     """"earring" is in one passage; the common words of the question match
     many others. The rare word's passage must reach the model."""

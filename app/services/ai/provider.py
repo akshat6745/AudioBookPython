@@ -232,7 +232,10 @@ class AnthropicChat:
 
     async def chat(self, system: str, messages: list[dict], max_tokens: int):
         import anthropic
-        client = self._client or anthropic.AsyncAnthropic()   # ANTHROPIC_API_KEY or an `ant auth login` profile
+        # The key from settings (.env); otherwise the SDK's own lookup
+        # (ANTHROPIC_API_KEY in the environment or an `ant auth login` profile).
+        client = self._client or (anthropic.AsyncAnthropic(api_key=settings.ANTHROPIC_API_KEY)
+                                  if settings.ANTHROPIC_API_KEY else anthropic.AsyncAnthropic())
         try:
             resp = await client.messages.create(
                 model=self.model, max_tokens=max_tokens, system=system, messages=messages,
@@ -257,6 +260,8 @@ class AnthropicChat:
 
 def get_chat_provider() -> Optional[ChatProvider]:
     """None when no chat model is configured."""
+    if settings.AI_CHAT_PROVIDER == ANTHROPIC:
+        return AnthropicChat(settings.AI_CHAT_CLAUDE_MODEL)
     if not settings.AI_CHAT_URL:
         return None
     return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL)

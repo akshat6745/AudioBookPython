@@ -130,8 +130,9 @@ first ones to ship. Expand after looking at how readers use them.
 1. Push the three `ai-features` branches; merge into the deployed branches
    (backend `r2-player-api`, website `main` → Netlify, app release build).
 2. VM: create `/home/aaggarwal/data`, mount it in `docker-compose.prod.yml`,
-   set `AI_DB_PATH`, `AI_FEATURES=recap,ask`, the chat provider and its key,
-   `AI_MONTHLY_BUDGET_USD`, `AI_ASK_DAILY_LIMIT` in the server `.env`.
+   set `AI_DB_PATH`, `AI_FEATURES=recap,ask`, `AI_CHAT_PROVIDER=anthropic` (Ask
+   answers from Claude Haiku; default `local` uses the `AI_CHAT_URL` model),
+   `ANTHROPIC_API_KEY`, `AI_MONTHLY_BUDGET_USD` (must be > 0 for Claude), `AI_ASK_DAILY_LIMIT` in the server `.env`.
 3. Upload the imported AI database. It must match the **production** chapter
    text: re-run `import_insights.py` against the production books (read-only
    D1/R2 reads) so paragraph numbers are checked, not the local copies.

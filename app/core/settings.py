@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     # stored data (glossary) and reports the model as unavailable.
     AI_CHAT_URL: Optional[str] = None
     AI_CHAT_MODEL: str = "qwen3:4b-instruct"
+    # Who answers Ask: "local" (the AI_CHAT_URL model) or "anthropic" (Claude
+    # through the API with ANTHROPIC_API_KEY; each answer is paid and needs
+    # AI_MONTHLY_BUDGET_USD > 0).
+    AI_CHAT_PROVIDER: str = "local"
+    AI_CHAT_CLAUDE_MODEL: str = "claude-haiku-5-5"
     # Embedding model on the same server, for search by meaning (unset = keyword
     # search only). Ollama: qwen3-embedding:0.6b.
     AI_EMBED_MODEL: Optional[str] = None
