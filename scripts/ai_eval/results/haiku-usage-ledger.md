@@ -1,6 +1,6 @@
 # Haiku CLI runs: cost ledger
 
-Rebuilt 2026-12-13 05:24 by `scripts/ai_eval/lean_ledger.py`. List cost = Claude's `total_cost_usd` (Haiku 5.5 API list prices, not what the subscription charges). `% 5h (est.)` = list cost / $0.116 per 1% (measured once: Sherlock 9-12 baseline). `% 5h (/usage)` = the difference of the readings the user typed into `haiku-usage-log.json`.
+Rebuilt 2026-12-13 13:29 by `scripts/ai_eval/lean_ledger.py`. List cost = Claude's `total_cost_usd` (Haiku 5.5 API list prices, not what the subscription charges). `% 5h (est.)` = list cost / $0.116 per 1% (measured once: Sherlock 9-12 baseline). `% 5h (/usage)` = the difference of the readings the user typed into `haiku-usage-log.json`.
 
 ## Phase 0: first CLI baselines (production prompts, --json-schema)
 
@@ -71,12 +71,13 @@ List cost $0.089 (est. 0.8% of the 5-hour limit); /usage change: **+0.0%**
 
 ## Phase 7: final settings on a whole new novel (The Shining)
 
-List cost $0.330 (est. 2.8% of the 5-hour limit); /usage change: **+3.0%**
+List cost $0.807 (est. 7.0% of the 5-hour limit); /usage change: **+3.0%**
 
 | run | ended | chapters | words | calls | in (uncached) | cache read | cache write | out | list $ | $ per 1k words | invalid |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | haunting-adeline-cat-and-mouse-duet-book.final-test | 05:24 | 5 | 22,338 | 8 | 49,610 | 59997 | 59077 | 15,406 | 0.0251 | 0.0011 | 0 |
 | the-shining.final | 05:22 | 38 | 163,078 | 53 | 353,476 | 620973 | 593392 | 290,191 | 0.3053 | 0.0019 | 0 |
+| the-well-of-ascension.final | 13:29 | 70 | 249,065 | 96 | 605,870 | 1010230 | 973236 | 423,262 | 0.4770 | 0.0019 | 0 |
 
 ## Phase 4: single-setting runs (one lean piece off)
 
@@ -114,7 +115,9 @@ List cost $0.320 (est. 2.8% of the 5-hour limit); /usage change: **+4.0%**. chat
 | 2026-12-13 05:05:33 | 45% (resets Dec 13 at 7:09am (Asia/Calcutta)) | 22% | p6 after |  |
 | 2026-12-13 05:07:29 | 47% (resets Dec 13 at 7:09am (Asia/Calcutta)) | 22% | p7 before |  |
 | 2026-12-13 05:22:52 | 50% (resets Dec 13 at 7:10am (Asia/Calcutta)) | 22% | p7 after |  |
+| 2026-12-13 13:06:18 | 4% (resets Dec 13 at 2:30pm (Asia/Calcutta)) | 23% | p8 before | 70 chapters, 249k words |
+| 2026-12-13 13:29:21 | 19% (resets Dec 13 at 2:30pm (Asia/Calcutta)) | 25% | p8 after |  |
 
-**All runs: $1.699 list, est. 14.6% of one 5-hour limit.**
+**All runs: $2.176 list, est. 18.8% of one 5-hour limit.**
 
 Around each phase: `python3 scripts/ai_eval/usage_snapshot.py --phase KEY --before` and `--after`, then `python3 scripts/ai_eval/lean_ledger.py`.

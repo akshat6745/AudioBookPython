@@ -61,6 +61,14 @@
    "note": "",
    "usage_week_before_pct": 22,
    "usage_week_after_pct": 22
+  },
+  "p8": {
+   "title": "Well of Ascension",
+   "usage_5h_before_pct": 4,
+   "usage_5h_after_pct": 19,
+   "note": "70 chapters, 249k words",
+   "usage_week_before_pct": 23,
+   "usage_week_after_pct": 25
   }
  }
 }
