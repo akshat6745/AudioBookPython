@@ -171,10 +171,57 @@ class AgyLean(LeanCLI):
     the top of the prompt, and it runs in an empty folder without auto-approved
     permissions, so it can't touch files. No sessions: run with --no-session."""
 
+    # Quota guard: wait out the 5-hour window when it is nearly used; stop the run
+    # (resume later with --seed) when the weekly quota falls to the floor, so
+    # some is left for the owner's own use.
+    FIVE_HOUR_FLOOR = float(os.environ.get("AGY_5H_FLOOR", "5"))
+    WEEKLY_FLOOR = float(os.environ.get("AGY_WEEKLY_FLOOR", "20"))
+    _checked = 0.0
+    _guard = None
+
+    @staticmethod
+    async def quota():
+        """{'Five Hour': (remaining %, reset datetime), 'Weekly': (...)} from `agy usage`."""
+        from datetime import datetime
+        proc = await asyncio.create_subprocess_exec(
+            "agy", "usage", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await proc.communicate()
+        got = {}
+        for line in out.decode().splitlines():
+            parts = line.split("\t")
+            if len(parts) >= 4 and parts[2].rstrip("%").isdigit():
+                kind = "Weekly" if "Weekly" in parts[1] else "Five Hour"
+                got[kind] = (float(parts[2].rstrip("%")),
+                             datetime.fromisoformat(parts[3].replace("Z", "+00:00")))
+        return got
+
+    async def guard(self):
+        from datetime import datetime, timezone
+        if self._guard is None:
+            self._guard = asyncio.Lock()
+        async with self._guard:
+            while True:
+                if time.time() - self._checked < 120:
+                    return
+                q = await self.quota()
+                self._checked = time.time()
+                week, five = q.get("Weekly"), q.get("Five Hour")
+                if week and week[0] <= self.WEEKLY_FLOOR:
+                    print(f"agy: weekly quota at {week[0]:.0f}% (floor {self.WEEKLY_FLOOR:.0f}%): "
+                          f"stopping; resume after {week[1]:%Y-%m-%d %H:%MZ} with --seed", flush=True)
+                    os._exit(3)
+                if not five or five[0] > self.FIVE_HOUR_FLOOR:
+                    return
+                wait = max(60.0, (five[1] - datetime.now(timezone.utc)).total_seconds() + 60)
+                print(f"agy: 5-hour quota at {five[0]:.0f}%: waiting {wait / 60:.0f} min", flush=True)
+                await asyncio.sleep(wait)
+                self._checked = 0.0
+
     async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
                    tag=""):
         if session:
             raise SystemExit("agy: run with --no-session")
+        await self.guard()
         import haiku_lean as L
         prompt = f"{system}\n\n---\n\n{user}"
         cmd = ["agy", "--model", self.model, "--output-format", "json",
