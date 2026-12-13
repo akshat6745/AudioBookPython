@@ -592,3 +592,55 @@ def _short_test_chapters_are_analysed(monkeypatch):
     """The fixtures here are a few words long; the front-matter guard has its own test."""
     from app.services.ai import insights
     monkeypatch.setattr(insights, "MIN_STORY_WORDS", 0)
+
+
+# ── GET /ai/cast ─────────────────────────────────────────────────────────────
+
+def _seed_cast(d1):
+    cast = {
+        1: [{"name": "Vin", "role": "street thief", "facts": ["Hears a voice she calls Reen"]}],
+        2: [{"name": "Vin", "role": "street thief", "facts": []},
+            {"name": "Kelsier", "role": "crew leader", "aliases": ["the Survivor"],
+             "facts": ["Survived the Pits of Hathsin"]}],
+        3: [{"name": "Vin", "role": "street thief", "facts": []},
+            {"name": "Sazed", "role": "Terrisman steward", "facts": ["SECRET: dies later"]}],
+    }
+    for n in range(1, 4):
+        d1.db.execute(
+            "INSERT INTO chapter_insights (novel_id, chapter_number, summary, characters, "
+            "speakers, mood_tags, model, prompt_version) VALUES ('book', ?, 's', ?, '{}', "
+            "'[]', 'm', 1)", [n, json.dumps(cast[n])])
+    d1.db.commit()
+
+
+def test_cast_lists_characters_from_earlier_chapters_most_present_first(d1):
+    _seed_cast(d1)
+    _set_progress(d1, 3)
+    out = run(ai_api.ai_cast("book", caller=_reader()))
+    names = [c["name"] for c in out["characters"]]
+    assert names == ["Vin", "Kelsier"]           # Sazed is only in the current chapter
+    kel = out["characters"][1]
+    assert kel["aliases"] == ["the Survivor"]
+    assert kel["facts"] == ["Survived the Pits of Hathsin"]
+    assert kel["firstChapter"] == 2 and kel["firstChapterLabel"]
+    assert "SECRET" not in json.dumps(out)
+
+
+def test_cast_is_empty_without_progress_or_at_chapter_one(d1):
+    _seed_cast(d1)
+    assert run(ai_api.ai_cast("book", caller=_reader())).status_code == 204
+    _set_progress(d1, 1)
+    assert run(ai_api.ai_cast("book", caller=_reader())).status_code == 204
+
+
+def test_cast_is_hidden_when_the_flag_is_off(d1, monkeypatch):
+    monkeypatch.setattr(settings, "AI_FEATURES", "ask", raising=False)
+    with pytest.raises(HTTPException) as e:
+        run(ai_api.ai_cast("book", caller=_reader()))
+    assert e.value.status_code == 404
+
+
+def test_cast_of_someone_elses_private_book_is_not_found(d1):
+    with pytest.raises(HTTPException) as e:
+        run(ai_api.ai_cast("private", caller=_reader()))
+    assert e.value.status_code == 404

@@ -108,6 +108,53 @@ async def ai_recap(novel: str, caller: AuthenticatedUser = Depends(get_current_u
     }
 
 
+CAST_LIMIT = 60
+
+
+@router.get("/ai/cast")
+async def ai_cast(novel: str, caller: AuthenticatedUser = Depends(get_current_user)):
+    """Characters met before the caller's current chapter, most present first,
+    with what the story has said about them so far. Built from the same
+    stored insights as the recap, so nothing from the current chapter or later
+    is shown. 204 when nothing is known yet."""
+    if not ai_config.enabled("recap"):
+        raise HTTPException(status_code=404, detail="Recap is not enabled")
+    d1 = get_d1_client()
+    novel_id = await resolve_novel_id(d1, novel, username=caller.username)
+    rows = await d1.query(
+        "SELECT up.chapter_number FROM user_progress up JOIN users u ON u.id = up.user_id "
+        "WHERE u.username = ? AND up.novel_id = ?",
+        [caller.username, novel_id],
+    )
+    if not rows:
+        return Response(status_code=204)
+    pos = ask_service.Position(int(rows[0]["chapter_number"]), 0)
+    _, _, cast = await ask_service.story_so_far(get_ai_db(), novel_id, pos)
+    cast = [c for c in cast if c.get("role") or c.get("facts")]
+    if not cast:
+        return Response(status_code=204)
+    cast.sort(key=lambda c: (-c.get("appearances", 0), c.get("first_chapter") or 0))
+    cast = cast[:CAST_LIMIT]
+    labels = await ask_service.chapter_labels(
+        d1, novel_id, sorted({c["first_chapter"] for c in cast if c.get("first_chapter")}))
+    return {
+        "novel": novel_id,
+        "currentChapter": pos.chapter,
+        "characters": [
+            {
+                "name": c["name"],
+                "role": c.get("role") or "",
+                "aliases": list(c.get("aliases") or [])[:4],
+                "facts": list(c.get("facts") or [])[:ask_service.FACTS_PER_CHARACTER],
+                "appearances": c.get("appearances", 0),
+                "firstChapter": c.get("first_chapter"),
+                "firstChapterLabel": labels.get(c.get("first_chapter")) if c.get("first_chapter") else None,
+            }
+            for c in cast
+        ],
+    }
+
+
 class AskTurn(BaseModel):
     question: str = Field(max_length=ask_service.MAX_QUESTION_CHARS)
     answer: str = Field(max_length=4000)

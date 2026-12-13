@@ -654,6 +654,8 @@ async def story_so_far(ai_db, novel_id: str, pos: Position) -> tuple[list[dict],
     cast = merge_characters(groups)
     for c in cast:
         c["first_chapter"] = first_seen.get(c["name"].lower())
+        keys = {c["name"].lower(), *(a.lower() for a in c.get("aliases", []))}
+        c["appearances"] = sum(1 for g in groups if any(e["name"].lower() in keys for e in g))
         c["fact_chapters"] = [fact_seen.get(str(f).lower()) for f in c.get("facts", [])]
     return summaries[-SUMMARY_CHAPTERS:], sections, cast
 
