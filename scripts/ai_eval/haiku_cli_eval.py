@@ -165,6 +165,64 @@ class LeanCLI(CLIRuntime):
             raise self.invalid_exc(f"bad JSON: {e}; {str(data.get('result'))[-80:]!r}") from e
 
 
+class AgyLean(LeanCLI):
+    """The same lean turns through Google's `agy` CLI (Gemini, on the owner's AI
+    Pro plan). agy has no system-prompt or no-tools flags: the instructions go at
+    the top of the prompt, and it runs in an empty folder without auto-approved
+    permissions, so it can't touch files. No sessions: run with --no-session."""
+
+    async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,
+                   tag=""):
+        if session:
+            raise SystemExit("agy: run with --no-session")
+        import haiku_lean as L
+        prompt = f"{system}\n\n---\n\n{user}"
+        cmd = ["agy", "--model", self.model, "--output-format", "json",
+               "--disable-slash-commands"]
+        if schema is not None:
+            cmd += ["--json-schema", json.dumps(schema)]
+        cmd += [f"-p={prompt}"]
+        async with self.limit:
+            t = time.time()
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, cwd=self.cwd, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            try:
+                out, err = await asyncio.wait_for(proc.communicate(), timeout=600)
+            except asyncio.TimeoutError as e:
+                proc.kill()
+                self.calls += 1
+                raise self.invalid_exc("agy timed out") from e
+            secs = time.time() - t
+            self.latency += secs
+        self.calls += 1
+        try:
+            data = json.loads(out)
+        except ValueError as e:
+            raise RuntimeError(f"agy: {err.decode()[:200] or out[:200]!r}") from e
+        if data.get("status") != "SUCCESS":
+            raise RuntimeError(f"agy: {data.get('status')} {str(data.get('response'))[:200]}")
+        u = data.get("usage") or {}
+        d = {"cost": 0.0, "input": int(u.get("input_tokens", 0)) - int(u.get("cache_read_tokens", 0)),
+             "cache_read": int(u.get("cache_read_tokens", 0)), "cache_write": 0,
+             "output": int(u.get("output_tokens", 0)) + int(u.get("thinking_tokens", 0))}
+        self.prompt_tokens += d["input"] + d["cache_read"]
+        self.completion_tokens += d["output"]
+        for k in self.split:
+            self.split[k] += d[k]
+        self.log.append({"tag": tag, "seconds": round(secs, 1), **d,
+                         "thinking": int(u.get("thinking_tokens", 0)),
+                         "turns": data.get("num_turns"), "reply_chars": len(data.get("response") or "")})
+        if self.keep_replies:
+            with open(self.keep_replies, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"tag": tag, "reply": data.get("response")}, ensure_ascii=False) + "\n")
+        try:
+            return L.parse_json_text(data.get("response") or "")
+        except ValueError as e:
+            self.invalid += 1
+            raise self.invalid_exc(f"bad JSON: {e}; {str(data.get('response'))[-80:]!r}") from e
+
+
 def lean_from_args(args):
     import haiku_lean as L
     return L.Lean(session=not args.no_session, big=not args.no_big,
@@ -207,7 +265,8 @@ async def amain(args):
         for kv in args.env:   # e.g. --env CLAUDE_CODE_DISABLE_THINKING=1
             k, _, v = kv.partition("=")
             env_extra[k] = v
-        rt = LeanCLI(args.model, args.concurrency, R.InvalidOutput, env_extra)
+        rt = (AgyLean if args.cli == "agy" else LeanCLI)(
+            args.model, args.concurrency, R.InvalidOutput, env_extra)
         rt.env_first, rt.env_resume = env_first, env_resume
         with open(path, "w", encoding="utf-8") as sink:
             seed = {}
@@ -234,6 +293,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--book", default="pride-and-prejudice")
     ap.add_argument("--model", default="haiku")
+    ap.add_argument("--cli", choices=("claude", "agy"), default="claude",
+                    help="agy: Gemini via Google's CLI (use --model gemini-4-hydrogen-<effort>, --no-session)")
     ap.add_argument("--ds", default=DS)
     ap.add_argument("--chapters", default=os.path.join(DS, "chapters.jsonl"))
     ap.add_argument("--out", default=os.path.join(HERE, "..", "..", "downloads", "ai_eval", "haiku-cli"))
