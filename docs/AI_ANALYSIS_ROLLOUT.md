@@ -35,12 +35,46 @@ Cloudflare D1.**
   index (~70 KB per chapter, rough), so ~3.5 GB per 1,000 novels of 50
   chapters. Check VM disk before loading. The VM is an e2-micro (969 MB RAM), so
   SQLite's page cache must stay small; never load the vectors into memory.
-- Backups: nightly `sqlite3 .backup` to a private R2 bucket (versioned), plus a
-  copy before every deploy. The file is rebuildable from the analysis outputs
-  (`import_insights.py` is idempotent) so loss costs money, not data.
-- Single writer: the import job runs on the VM (or uploads a finished file and
-  swaps it atomically). The API only reads, plus the answer cache and usage
-  counters.
+- Single writer: imports run on the VM (or a finished file is uploaded and
+  swapped atomically). The API reads, plus the answer cache and usage counters.
+
+### Where each kind of data lives (target)
+
+| Data | Home | Why |
+|---|---|---|
+| Book text, audio | R2 (existing) | already there |
+| Users, novels, chapters, progress | D1 (existing) | small row reads |
+| Per-chapter analysis (summary, sections, cast, speakers) | **R2 JSON**, `insights/<novel>/<chapter>.json`, written by the analysis job; **source of truth** | write once, read whole; no egress fees; rebuild everything else from it |
+| Search index, answer cache, quotas, job queue | **SQLite on the VM** (`AI_DB_PATH`) | vector + keyword queries and atomic counters; R2 can do neither |
+
+Until the R2 JSON export exists, `chapter_insights` in the VM SQLite file is
+the store, loaded from local imports.
+
+### Storage and recovery
+
+- **Disk:** `/home/aaggarwal/data/ai.sqlite` on the VM's persistent disk,
+  mounted into the container as a volume. Redeploys, container rebuilds and
+  reboots leave it alone; nothing to re-upload. Set the boot disk's
+  auto-delete off so deleting the VM keeps the disk.
+- **Continuous backup:** [Litestream](https://litestream.io) runs beside the
+  API and streams every SQLite change to a private R2 bucket
+  (`audiobook-ai-backup`, S3 API) within seconds. Cost: cents a month.
+- **Nightly snapshot:** `sqlite3 ai.sqlite ".backup ..."` to the same bucket,
+  keep 14 days. Also take one before every deploy.
+- **Restore on a new VM:** `litestream restore -o /home/aaggarwal/data/ai.sqlite
+  s3://audiobook-ai-backup/ai.sqlite`, then start the API (the compose file
+  runs restore first if the file is missing). Minutes, no model cost.
+- **Total loss of the file and its backups:** rebuild from the R2 analysis
+  JSON (or the local analysis outputs) with `import_insights.py`; the search
+  index rebuilds lazily on first question (`ensure_index`). No model cost.
+- **Not used:** Google Drive (no locking, rate limits, sync can corrupt a
+  live SQLite file), the owner's Mac (not reachable from the server), D1 for
+  vectors (read limits).
+- **If a managed host is wanted later:** Turso (SQLite-compatible, keeps
+  FTS5-style keyword search, hosts the file and its backups) is the first
+  candidate; Cloudflare Vectorize second (embeddings already come from
+  Workers AI, but its free tier holds only a few thousand 1024-dim chunks).
+  Test either on one book locally before deciding.
 
 ## 3. How users reach it
 
@@ -51,7 +85,7 @@ Users never touch the database. Reads go through the existing authenticated API:
 | `GET /ai/status` | which AI features are on | none |
 | `GET /ai/recap?novel=` | last 3 chapter summaries + "so far in this chapter" | only text before the user's saved paragraph |
 | `POST /ai/ask` | answer + chapters used | prompt built only from text up to the saved position |
-| (new) `GET /novels/{id}/cast` | characters with facts known so far | facts up to the saved chapter |
+| `GET /ai/cast?novel=` (built 2026-12-13) | characters met before the saved chapter, most present first, with role, aliases, facts, first chapter | only chapters before the saved one |
 | (new) speaker map, used by TTS | `{paragraph: speaker}` for a chapter | none; voices only |
 
 Access control: same bearer-token auth and `resolve_novel_id` visibility rules
@@ -62,6 +96,50 @@ spend cap apply to Ask only.
 Speaker data is stored but **no endpoint serves it yet**; voice-per-character
 needs the new speaker endpoint plus the TTS change (separate task, after
 sign-off on quality).
+
+## 3a. Reader design (built 2026-12-13, local only)
+
+One companion with two parts, the same on the website and in the app:
+**Ask** (questions about the story so far) and **Characters** (who you've met,
+tap for what the story has said about them). Both read only up to the saved
+position, so neither can spoil. Recap ("Previously…") stays where it is.
+
+**Website** (`audiobook-web`, branch `ai-features`):
+
+| Screen width | Layout |
+|---|---|
+| ≥1280 px | Recap in the left margin; Ask / Characters tabs fill the right margin (up to 460 px on very wide screens). Text column 680 px, centred. |
+| 1024–1279 px | Right column 360 px; the text shifts left to make room. Recap inline above the text. |
+| <1024 px | "Ask the book" button opens a bottom sheet with the same tabs. Chapter header no longer overflows on phones. |
+
+Panels appear only when the server has the feature on and data exists, so
+books without analysis look as before (no empty column).
+
+**App** (`AudiobookAppFlutter`, branch `ai-features`): an "Ask & characters"
+bottom sheet in the Lamplight style (serif answers, amber accents, tabs),
+opened from the reader's app bar and from Now Playing's quick actions next to
+"Previously…". The conversation is kept per book while the app runs. Lumen
+(the flagged redesign) does not show it yet.
+
+**Start with what we have:** the books analysed locally (Way of Kings 1–38,
+The Well of Ascension, Sherlock Holmes 9–16, Pride and Prejudice 2–7) are the
+first ones to ship. Expand after looking at how readers use them.
+
+## 3b. Going live: checklist (each step needs the owner's OK)
+
+1. Push the three `ai-features` branches; merge into the deployed branches
+   (backend `r2-player-api`, website `main` → Netlify, app release build).
+2. VM: create `/home/aaggarwal/data`, mount it in `docker-compose.prod.yml`,
+   set `AI_DB_PATH`, `AI_FEATURES=recap,ask`, the chat provider and its key,
+   `AI_MONTHLY_BUDGET_USD`, `AI_ASK_DAILY_LIMIT` in the server `.env`.
+3. Upload the imported AI database. It must match the **production** chapter
+   text: re-run `import_insights.py` against the production books (read-only
+   D1/R2 reads) so paragraph numbers are checked, not the local copies.
+4. Litestream: create the R2 bucket and a token scoped to it; add the
+   Litestream service to the compose file; test a restore on the Mac.
+5. Deploy per the deploy notes (keep the server `.env`). Smoke test with a
+   throwaway account: recap, cast, one question; check `ai_usage`.
+6. Watch the first week's Ask spend and VM memory (e2-micro, 969 MB).
 
 ## 4. Steps
 
