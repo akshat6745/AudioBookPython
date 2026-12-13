@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from app.core.settings import settings
-from app.services.ai.provider import SELF_HOSTED, WORKERS_AI, Usage
+from app.services.ai.provider import CLAUDE_CLI, SELF_HOSTED, WORKERS_AI, Usage
 
 
 def utc_day(now: datetime | None = None) -> str:
@@ -43,7 +43,7 @@ async def month_spend_usd(d1, now: datetime | None = None) -> float:
     for r in rows:
         if r["provider"] == WORKERS_AI:
             total += max(0.0, float(r["units"]) - FREE_NEURONS_PER_DAY) * USD_PER_NEURON
-        elif r["provider"] != SELF_HOSTED:
+        elif r["provider"] not in (SELF_HOSTED, CLAUDE_CLI):
             total += float(r["usd"] or 0)
     return total
 
@@ -51,7 +51,7 @@ async def month_spend_usd(d1, now: datetime | None = None) -> float:
 async def can_spend(d1, provider: str, now: datetime | None = None) -> bool:
     """One global limit, whoever is asking: free usage always; beyond it, only
     while this month's spend stays under AI_MONTHLY_BUDGET_USD (0 = never pay)."""
-    if provider == SELF_HOSTED:   # our own machine: no per-call cost
+    if provider in (SELF_HOSTED, CLAUDE_CLI):   # our machine / owner's subscription: no per-call cost
         return True
     if provider == WORKERS_AI:
         rows = await d1.query(

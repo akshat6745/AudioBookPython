@@ -140,8 +140,16 @@ def normalise(question: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", question.lower()))
 
 
-def cache_key(novel_id: str, pos: Position, question: str) -> str:
+def answerer(chat) -> str:
+    """Which model answers ("provider/model"), so switching models doesn't serve
+    the previous model's cached answers."""
+    return f"{getattr(chat, 'name', '')}/{getattr(chat, 'model', '')}" if chat else ""
+
+
+def cache_key(novel_id: str, pos: Position, question: str, model: str = "") -> str:
     raw = f"{novel_id}|{pos.chapter}|{pos.paragraph}|{normalise(question)}"
+    if model:
+        raw += f"|{model}"
     # Prefixed with the book, so deleting it can clear its answers.
     return f"{novel_id}:{hashlib.sha256(raw.encode()).hexdigest()}"
 
@@ -847,7 +855,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                 hit.answer = hit.answer.replace(f"First appears in chapter {n}.",
                                                 f"First appears in {label}.")
             return hit
-        key = cache_key(novel_id, pos, question)
+        key = cache_key(novel_id, pos, question, answerer(chat))
         cached = (await ai_db.query("SELECT answer FROM ai_answers WHERE key = ?", [key])
                   if use_cache else [])
         if cached:
@@ -934,6 +942,6 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if not history and use_cache:
         await ai_db.execute(
             "INSERT OR REPLACE INTO ai_answers (key, answer) VALUES (?, ?)",
-            [cache_key(novel_id, pos, question),
+            [cache_key(novel_id, pos, question, answerer(chat)),
              json.dumps({"answer": text, "chapters": chapters}, ensure_ascii=False)])
     return answer

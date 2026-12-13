@@ -405,6 +405,48 @@ def test_chat_provider_is_local_unless_claude_is_chosen(monkeypatch):
     assert get_chat_provider() is None
 
 
+def test_claude_cli_chat_uses_the_subscription_not_the_api(monkeypatch):
+    """ClaudeCLIChat runs `claude -p` with no tools and thinking off, never passes
+    the API key, folds history into one prompt, and its use is free to the budget."""
+    import asyncio, json as _json
+    from app.core.settings import settings
+    from app.services.ai import budget
+    from app.services.ai.provider import ClaudeCLIChat, get_chat_provider
+
+    seen = {}
+
+    class Proc:
+        async def communicate(self, data):
+            seen["stdin"] = data.decode()
+            return _json.dumps({"is_error": False, "result": " Szeth took the sphere. ",
+                                "modelUsage": {"h": {"inputTokens": 900, "outputTokens": 40}}}).encode(), b""
+
+    async def fake_exec(*cmd, env=None, **kw):
+        seen["cmd"], seen["env"] = cmd, env
+        return Proc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    msgs = [{"role": "user", "content": "Who is Szeth?"}, {"role": "assistant", "content": "An assassin."},
+            {"role": "user", "content": "PACKET"}]
+    text, usage = run(ClaudeCLIChat().chat("SYS", msgs, 300))
+    assert text == "Szeth took the sphere." and usage.provider == "claude_cli" and usage.usd == 0
+    cmd = list(seen["cmd"])
+    assert cmd[:4] == ["claude", "-p", "--model", "haiku"]
+    assert cmd[cmd.index("--system-prompt") + 1] == "SYS" and cmd[cmd.index("--tools") + 1] == ""
+    assert "ANTHROPIC_API_KEY" not in seen["env"] and seen["env"]["CLAUDE_CODE_DISABLE_THINKING"] == "1"
+    assert "Reader: Who is Szeth?" in seen["stdin"] and "You: An assassin." in seen["stdin"]
+    assert seen["stdin"].endswith("PACKET")
+
+    class D1:
+        async def query(self, *a):
+            return []
+    monkeypatch.setattr(settings, "AI_MONTHLY_BUDGET_USD", 0)
+    assert run(budget.can_spend(D1(), "claude_cli"))
+    monkeypatch.setattr(settings, "AI_CHAT_PROVIDER", "claude_cli")
+    assert isinstance(get_chat_provider(), ClaudeCLIChat)
+
+
 def test_a_rare_word_finds_its_passage_despite_common_words(env, monkeypatch):
     """"earring" is in one passage; the common words of the question match
     many others. The rare word's passage must reach the model."""

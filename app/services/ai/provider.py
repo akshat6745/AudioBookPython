@@ -19,6 +19,7 @@ from app.core.settings import settings
 WORKERS_AI = "workers_ai"
 ANTHROPIC = "anthropic"
 SELF_HOSTED = "self_hosted"
+CLAUDE_CLI = "claude_cli"   # the owner's Claude subscription via `claude -p`: local testing only
 
 # Neurons per million tokens for @cf/meta/llama-3.1-8b-instruct, from the
 # Workers AI pricing table. Workers AI reports tokens, not neurons, so usage
@@ -258,10 +259,70 @@ class AnthropicChat:
         return text, Usage(ANTHROPIC, float(i + o), usd)
 
 
+class ClaudeCLIChat:
+    """Ask answers from Claude through the `claude` CLI on this Mac, billed to the
+    owner's Claude subscription, not the API. For the owner's local testing only:
+    production uses AnthropicChat. No tools, no saved session, thinking off; the
+    API key is removed from the CLI's environment so it can't bill the API."""
+
+    name = CLAUDE_CLI
+
+    def __init__(self, model: str = "haiku", timeout: float = 180):
+        self.model = model
+        self.timeout = timeout
+
+    @staticmethod
+    def prompt(messages: list[dict]) -> str:
+        """The CLI takes one prompt: earlier turns become a transcript before the last message."""
+        *earlier, last = messages
+        if not earlier:
+            return last["content"]
+        talk = "\n\n".join(f"{'Reader' if m['role'] == 'user' else 'You'}: {m['content']}"
+                            for m in earlier)
+        return f"Earlier in this conversation:\n\n{talk}\n\n---\n\n{last['content']}"
+
+    async def chat(self, system: str, messages: list[dict], max_tokens: int):
+        import asyncio
+        import os
+        import tempfile
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}
+        env["CLAUDE_CODE_DISABLE_THINKING"] = "1"
+        cmd = ["claude", "-p", "--model", self.model, "--system-prompt", system, "--tools", "",
+               "--strict-mcp-config", "--no-session-persistence", "--setting-sources", "",
+               "--output-format", "json"]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, cwd=tempfile.gettempdir(), env=env, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        except FileNotFoundError as e:
+            raise ProviderError("claude CLI is not installed") from e
+        try:
+            out, err = await asyncio.wait_for(
+                proc.communicate(self.prompt(messages).encode()), timeout=self.timeout)
+        except asyncio.TimeoutError as e:
+            proc.kill()
+            raise ProviderError("claude CLI timed out") from e
+        try:
+            data = json.loads(out)
+        except ValueError as e:
+            raise ProviderError(f"claude CLI: {(err.decode() or out.decode())[:200]}") from e
+        if data.get("is_error"):
+            raise ProviderError(f"claude CLI: {str(data.get('result'))[:200]}")
+        text = str(data.get("result") or "").strip()
+        if not text:
+            raise InvalidOutput("claude CLI returned an empty answer")
+        tokens = sum(int(m.get(k, 0)) for m in (data.get("modelUsage") or {}).values()
+                     for k in ("inputTokens", "cacheReadInputTokens",
+                               "cacheCreationInputTokens", "outputTokens"))
+        return text, Usage(CLAUDE_CLI, float(tokens))
+
+
 def get_chat_provider() -> Optional[ChatProvider]:
     """None when no chat model is configured."""
     if settings.AI_CHAT_PROVIDER == ANTHROPIC:
         return AnthropicChat(settings.AI_CHAT_CLAUDE_MODEL)
+    if settings.AI_CHAT_PROVIDER == CLAUDE_CLI:
+        return ClaudeCLIChat(settings.AI_CHAT_CLI_MODEL)
     if not settings.AI_CHAT_URL:
         return None
     return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL)
