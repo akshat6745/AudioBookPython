@@ -187,6 +187,8 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=ask_service.MAX_QUESTION_CHARS)
     # Earlier turns of this conversation, for follow-ups ("and her brother?").
     history: list[AskTurn] = Field(default_factory=list, max_length=10)
+    # The listener's choice: answer from the whole book, not just up to their position.
+    spoilers: bool = False
 
 
 def _read_paragraphs(r2_key: str):
@@ -197,7 +199,8 @@ def _read_paragraphs(r2_key: str):
 @router.post("/ai/ask")
 async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_current_user)):
     """Answer a question from the story so far: nothing past the caller's
-    saved chapter and paragraph is ever given to the model."""
+    saved chapter and paragraph is ever given to the model, unless the caller
+    turned spoilers on for this question."""
     if not ai_config.enabled("ask"):
         raise HTTPException(status_code=404, detail="Ask is not enabled")
     d1 = get_d1_client()
@@ -217,7 +220,7 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
             user_id=rows[0]["user_id"], pos=pos, question=request.question.strip(),
             history=[t.model_dump() for t in request.history],
             read_paragraphs=_read_paragraphs, daily_limit=settings.AI_ASK_DAILY_LIMIT,
-            embed=get_embed_provider(),
+            embed=get_embed_provider(), spoilers=request.spoilers,
         )
     except ask_service.QuotaExceeded:
         raise HTTPException(status_code=429,
@@ -237,4 +240,5 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
         # The book's own names ("Chapter 3", "Prologue"); positions count front matter.
         "chapterLabels": [labels.get(n, f"Chapter {n}") for n in result.chapters],
         "position": {"chapter": pos.chapter, "paragraph": pos.paragraph},
+        "spoilers": request.spoilers,
     }

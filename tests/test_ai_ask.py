@@ -82,8 +82,8 @@ def _at(d1, chapter, paragraph):
     d1.db.commit()
 
 
-def _ask(question, history=()):
-    req = ai_api.AskRequest(novel="book", question=question,
+def _ask(question, history=(), spoilers=False):
+    req = ai_api.AskRequest(novel="book", question=question, spoilers=spoilers,
                             history=[ai_api.AskTurn(**t) for t in history])
     return run(ai_api.ai_ask(req, caller=AuthenticatedUser(id="u1", username="reader")))
 
@@ -104,6 +104,30 @@ def test_model_sees_only_the_story_before_the_position(env):
     assert "SECRET" not in sent                            # later paragraphs/chapters/sections
     assert d1.rows("SELECT asks FROM ai_quota")[0]["asks"] == 1
     assert d1.rows("SELECT units FROM ai_usage WHERE provider = 'self_hosted'")[0]["units"] == 120
+
+
+def test_spoilers_on_give_the_model_the_whole_book(env):
+    d1, chat = env
+    _at(d1, 2, 0)
+    out = _ask("Is Mara crowned queen at the end?", spoilers=True)
+    assert out["spoilers"] is True and out["position"] == {"chapter": 2, "paragraph": 0}
+    sent, system = _sent(chat), chat.calls[-1]["system"]
+    assert "Mara is crowned queen" in sent and "Summary 4." in sent  # past the position
+    assert "Spoilers are on" in sent and "Mara came to the city" in sent  # just heard: ch 1-2
+    assert "turned spoilers on" in system and "never hint" not in system
+    # The same question without spoilers is a different cache entry and stays safe.
+    _ask("Is Mara crowned queen at the end?")
+    assert "SECRET" not in _sent(chat) and "never hint" in chat.calls[-1]["system"]
+    assert len(chat.calls) == 2
+
+
+def test_spoiler_prompts_drop_only_the_spoiler_rules():
+    for safe, spoil in ((ask_service.SYSTEM, ask_service.SPOILER_SYSTEM),
+                        (ask_service.BIG_SYSTEM, ask_service.BIG_SPOILER_SYSTEM)):
+        assert "never hint" in safe and "never hint" not in spoil
+        assert "can't be answered with No" not in spoil
+        assert "Use ONLY the notes and excerpts given" in spoil
+        assert spoil.endswith("no lists, no headings.") and "Passages are separate extracts" in spoil
 
 
 def test_index_covers_only_chapters_up_to_the_position(env):

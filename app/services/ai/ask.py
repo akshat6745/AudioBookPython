@@ -746,6 +746,29 @@ BIG_SYSTEM = SYSTEM.replace(_LENGTH, (
     "prose, no lists, no headings."))
 assert BIG_SYSTEM != SYSTEM
 
+# Spoilers on (the listener's choice): the notes cover the whole book.
+_SCOPE = ("they cover the story up to the listener's "
+          "current position and nothing after it. Do not use anything else you may know "
+          "about this book, its author or its sequels, and never hint at what happens later. ")
+_SPOIL_SCOPE = ("they cover the whole book, including what happens after the listener's "
+                "position: the listener has turned spoilers on, so answer questions about "
+                "later events and endings plainly. Do not use anything else you may know "
+                "about this book, its author or its sequels. ")
+_FUTURE = SYSTEM[SYSTEM.index("Questions about what will happen"):SYSTEM.index(_LENGTH)]
+_SPOIL_FUTURE = "If the notes don't show something, say the book doesn't show it. "
+
+
+def spoiler_system(system: str) -> str:
+    out = system.replace(_SCOPE, _SPOIL_SCOPE).replace(_FUTURE, _SPOIL_FUTURE)
+    assert _SCOPE not in out and _FUTURE not in out
+    return out
+
+
+SPOILER_SYSTEM = spoiler_system(SYSTEM)
+BIG_SPOILER_SYSTEM = spoiler_system(BIG_SYSTEM)
+SPOILER_NOTE = ("Spoilers are on: the notes below cover the whole book, including what "
+                "comes after the listener's position.")
+
 
 def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
     """Facts to show for one character. For someone the question names: all
@@ -772,14 +795,15 @@ def _span(item: dict, name) -> str:
 def build_big_prompt(question: str, pos: Position, story: list[dict], sections: list[str],
                      cast: list[dict], timelines: list[tuple[dict, list[dict]]],
                      excerpts: list[dict], recent: list[str],
-                     labels: dict[int, str] | None = None) -> str:
+                     labels: dict[int, str] | None = None, spoilers: bool = False) -> str:
     """The packet for a big-picture question: the story so far as the
     coarsest summaries that end before the listener's chapter, the named
     characters' timelines, then a few passages and the lines just heard."""
     labels = labels or {}
     name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
     here = name(pos.chapter)
-    parts = [f"The listener is in {here}. Everything below is from before their position."]
+    parts = [f"The listener is in {here}. " + (SPOILER_NOTE if spoilers else
+                                                "Everything below is from before their position.")]
     for c, lines in timelines:
         if lines:
             parts.append(f"How {c['name']} has changed so far (oldest first):\n" + "\n".join(
@@ -814,11 +838,11 @@ def build_big_prompt(question: str, pos: Position, story: list[dict], sections: 
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
                  cast: list[dict], excerpts: list[dict], recent: list[str],
                  labels: dict[int, str] | None = None,
-                 notes: list[dict] | None = None) -> str:
+                 notes: list[dict] | None = None, spoilers: bool = False) -> str:
     labels = labels or {}
     name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
     here = name(pos.chapter)
-    parts = [f"The listener is in {here}."]
+    parts = [f"The listener is in {here}." + (f" {SPOILER_NOTE}" if spoilers else "")]
     if summaries:
         parts.append("Earlier chapters:\n" + "\n".join(
             f"- {name(s['chapter'])}: {s['summary']}" for s in summaries))
@@ -852,8 +876,17 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
 async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id: str,
               pos: Position, question: str, history: list[dict],
               read_paragraphs: Callable[[str], Any], daily_limit: int,
-              use_cache: bool = True, embed=None, big_picture: bool = True) -> Answer:
-    summaries, sections, cast = await story_so_far(ai_db, novel_id, pos)
+              use_cache: bool = True, embed=None, big_picture: bool = True,
+              spoilers: bool = False) -> Answer:
+    """`pos` is where the listener is. Everything the model sees comes from
+    before `view`: `pos` itself, or the end of the book when they turned
+    spoilers on. The lines just heard always come from `pos`."""
+    view = pos
+    if spoilers:
+        last = await d1.query("SELECT MAX(chapter_number) AS n FROM chapters WHERE novel_id = ?",
+                              [novel_id])
+        view = Position(int(last[0]["n"] or pos.chapter) + 1, 0) if last else pos
+    summaries, sections, cast = await story_so_far(ai_db, novel_id, view)
     if not history:
         hit = glossary(question, cast)
         if hit:
@@ -863,7 +896,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                 hit.answer = hit.answer.replace(f"First appears in chapter {n}.",
                                                 f"First appears in {label}.")
             return hit
-        key = cache_key(novel_id, pos, question, answerer(chat))
+        key = cache_key(novel_id, pos, question, answerer(chat) + ("|spoilers" if spoilers else ""))
         cached = (await ai_db.query("SELECT answer FROM ai_answers WHERE key = ?", [key])
                   if use_cache else [])
         if cached:
@@ -878,7 +911,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if used and int(used[0]["asks"]) >= daily_limit:
         raise QuotaExceeded()
 
-    await ensure_index(ai_db, d1, novel_id, pos.chapter, read_paragraphs, embed)
+    await ensure_index(ai_db, d1, novel_id, view.chapter, read_paragraphs, embed)
     # A follow-up ("what did he teach her?") is searched with the previous
     # turn, which names who "he" is.
     search_text = question
@@ -886,9 +919,9 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         last = history[-1]
         search_text = f"{last['question']} {last['answer'][:300]} {question}"
     big = big_picture and is_big_picture(question)
-    notes = (await relevant_notes(ai_db, embed, novel_id, search_text, pos)
+    notes = (await relevant_notes(ai_db, embed, novel_id, search_text, view)
              if embed is not None and not big else [])
-    hits = await retrieve(ai_db, novel_id, search_text, pos, embed, cast, notes)
+    hits = await retrieve(ai_db, novel_id, search_text, view, embed, cast, notes)
     skip_epigraphs = not wants_documents(question)
     recent_start, recent = await recent_paragraphs(
         d1, novel_id, pos, read_paragraphs, skip_epigraphs,
@@ -898,17 +931,17 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                                     and int(h["start_index"]) >= recent_start)]
     if big:
         hits = hits[:BIG_PASSAGES]
-    excerpts = await passages(ai_db, d1, novel_id, hits, pos, read_paragraphs, skip_epigraphs)
+    excerpts = await passages(ai_db, d1, novel_id, hits, view, read_paragraphs, skip_epigraphs)
     story: list[dict] = []
     timelines: list[tuple[dict, list[dict]]] = []
     if big:
         for c in named_in(question, cast)[:2]:
             timelines.append((c, await arcs.timeline(
-                ai_db, novel_id, [c["name"], *c.get("aliases", [])], pos.chapter)))
+                ai_db, novel_id, [c["name"], *c.get("aliases", [])], view.chapter)))
         # A character's timeline already tells their past: the story is then
         # told only from where the timeline ends.
         told = max((t[-1]["last"] for _, t in timelines if t), default=0)
-        story = await arcs.cover(ai_db, novel_id, pos.chapter,
+        story = await arcs.cover(ai_db, novel_id, view.chapter,
                                  budget_words=BIG_SINCE_WORDS if told else BIG_STORY_WORDS)
         story = [i for i in story if i["first"] > told]
     labels = await chapter_labels(
@@ -924,15 +957,17 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                      {"role": "assistant", "content": turn["answer"][:1500]}]
     if big:
         packet = build_big_prompt(question, pos, story, sections, cast, timelines,
-                                  excerpts, recent, labels)
+                                  excerpts, recent, labels, spoilers)
     else:
         packet = build_prompt(question, pos, summaries, sections, cast, excerpts, recent,
-                              labels, notes)
+                              labels, notes, spoilers)
     messages.append({"role": "user", "content": packet})
     if not await budget.can_spend(ai_db, getattr(chat, "name", "")):
         raise BudgetUsedUp("AI budget for this period is used up")
     try:
-        text, usage = await chat.chat(BIG_SYSTEM if big else SYSTEM, messages,
+        system = (BIG_SPOILER_SYSTEM if big else SPOILER_SYSTEM) if spoilers else (
+            BIG_SYSTEM if big else SYSTEM)
+        text, usage = await chat.chat(system, messages,
                                       BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
     except Exception as e:  # noqa: BLE001
         raise ModelUnavailable(str(e)) from e
@@ -950,6 +985,6 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if not history and use_cache:
         await ai_db.execute(
             "INSERT OR REPLACE INTO ai_answers (key, answer) VALUES (?, ?)",
-            [cache_key(novel_id, pos, question, answerer(chat)),
+            [cache_key(novel_id, pos, question, answerer(chat) + ("|spoilers" if spoilers else "")),
              json.dumps({"answer": text, "chapters": chapters}, ensure_ascii=False)])
     return answer
