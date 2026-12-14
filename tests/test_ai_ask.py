@@ -475,3 +475,19 @@ def test_a_rare_word_finds_its_passage_despite_common_words(env, monkeypatch):
     _at(d1, 3, 0)
     _ask("Where did Mara's earring come from?")
     assert "the earring her mother gave her" in _sent(chat)
+
+
+def test_analysis_status_counts_chapters_and_live_jobs(env, monkeypatch):
+    d1, _ = env
+    d1.db.executemany(
+        "INSERT INTO ai_jobs (novel_id, chapter_number, status, leased_until) VALUES (?, ?, ?, "
+        "datetime('now', ?))",
+        [("other", 1, "queued", "+0 seconds"), ("other", 2, "leased", "+1 hour"),
+         ("other", 3, "leased", "-1 hour"), ("other", 4, "done", "+0 seconds")])
+    d1.db.commit()
+    reader = AuthenticatedUser(id="u1", username="reader")
+    got = run(ai_api.ai_analysis(caller=reader))["novels"]
+    # Expired leases (a dead queue) and finished jobs don't count as running.
+    assert got == {"book": {"analysed": 4, "active": 0}, "other": {"analysed": 0, "active": 2}}
+    monkeypatch.setattr(settings, "AI_FEATURES", "", raising=False)
+    assert run(ai_api.ai_analysis(caller=reader)) == {"novels": {}}

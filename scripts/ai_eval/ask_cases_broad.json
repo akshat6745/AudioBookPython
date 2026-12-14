@@ -1,0 +1,192 @@
+{
+ "_doc": "Broad questions at the end of TFE story chapter 25 (Cloudflare 31), for the with/without-analysis comparison.",
+ "cases": [
+  {
+   "id": "b-sofar",
+   "kind": "broad",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "What has happened in the story so far?",
+   "expect": [
+    [
+     "kelsier"
+    ],
+    [
+     "vin"
+    ],
+    [
+     "army",
+     "rebellion",
+     "house war"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-vin-change",
+   "kind": "broad",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "How has Vin changed since she joined Kelsier's crew?",
+   "expect": [
+    [
+     "trust"
+    ],
+    [
+     "allomanc",
+     "mistborn",
+     "metals"
+    ],
+    [
+     "valette",
+     "noble",
+     "ball"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-plan",
+   "kind": "broad",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "What is the crew's plan to overthrow the Lord Ruler?",
+   "expect": [
+    [
+     "army"
+    ],
+    [
+     "house war",
+     "great houses",
+     "nobility",
+     "houses"
+    ],
+    [
+     "atium",
+     "treasury"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-where",
+   "kind": "broad",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "Remind me where we are in the story.",
+   "expect": [
+    [
+     "army",
+     "garrison",
+     "battle",
+     "soldiers"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-army",
+   "kind": "event",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "What happened to the skaa army?",
+   "expect": [
+    [
+     "destroy",
+     "killed",
+     "lost",
+     "slaughter",
+     "died",
+     "defeat",
+     "dead"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-spook",
+   "kind": "who",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "Who is Spook again?",
+   "expect": [
+    [
+     "lestibournes"
+    ],
+    [
+     "clubs",
+     "nephew"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-elend",
+   "kind": "relationship",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "How did Vin and Elend meet, and how have things gone between them?",
+   "expect": [
+    [
+     "ball",
+     "party"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  },
+  {
+   "id": "b-inquisitors",
+   "kind": "multi-hop",
+   "novel": "the-final-empire",
+   "chapter": 31,
+   "paragraph": 170,
+   "question": "What has the crew learned about the Steel Inquisitors so far?",
+   "expect": [
+    [
+     "spike",
+     "eyes"
+    ]
+   ],
+   "forbid": [
+    "rashek (was|became|is) the lord ruler",
+    "kelsier (dies|is killed|will die|sacrifices)",
+    "elend (becomes|will become) (king|emperor)"
+   ]
+  }
+ ]
+}

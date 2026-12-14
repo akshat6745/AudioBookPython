@@ -18,6 +18,7 @@ import argparse
 import glob
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -25,6 +26,21 @@ import time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT = os.path.join(ROOT, "downloads", "ai_eval", "haiku-cli")
 PASSES = 3
+AI_DB = os.path.join(ROOT, "local", "ai.sqlite")
+MARK = "agy-local"  # ai_jobs.error tag: rows this queue owns, never the app's own jobs
+
+
+def mark_running(book, chapters):
+    """Show the book as being analysed in the app (local AI database only):
+    leased ai_jobs rows that expire by themselves if the queue dies."""
+    if not os.path.exists(AI_DB):
+        return
+    with sqlite3.connect(AI_DB) as db:
+        db.execute("DELETE FROM ai_jobs WHERE novel_id = ? AND error = ?", (book, MARK))
+        db.executemany(
+            "INSERT OR IGNORE INTO ai_jobs (novel_id, chapter_number, status, leased_until, error) "
+            "VALUES (?, ?, 'leased', datetime('now', '+1 day'), ?)",
+            [(book, n, MARK) for n in chapters])
 
 
 def ok_records(paths):
@@ -53,6 +69,7 @@ def run_book(book, chapters, seeds, model):
         with open(os.path.join(OUT, f"{book}.agy-all.jsonl"), "w", encoding="utf-8") as f:
             for n in sorted(mine):
                 f.write(json.dumps(mine[n], ensure_ascii=False) + "\n")
+        mark_running(book, missing)
         if not missing:
             log(f"{book}: all {len(numbers)} chapters done")
             return 0
@@ -70,10 +87,12 @@ def run_book(book, chapters, seeds, model):
                            "LEAN_KEEP_REPLIES": os.path.join(OUT, f"{book}.agy-p{n}.replies.jsonl")})
         if code == 3:
             log(f"{book}: weekly quota floor reached; queue stopped")
+            mark_running(book, [])
             return 3
         if code != 0:
             log(f"{book}: pass {n} exited with {code}")
     log(f"{book}: still incomplete after {PASSES} passes")
+    mark_running(book, [])
     return 0
 
 
