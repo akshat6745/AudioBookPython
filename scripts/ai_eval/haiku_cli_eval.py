@@ -214,7 +214,11 @@ class AgyLean(LeanCLI):
                     return
                 wait = max(60.0, (five[1] - datetime.now(timezone.utc)).total_seconds() + 60)
                 print(f"agy: 5-hour quota at {five[0]:.0f}%: waiting {wait / 60:.0f} min", flush=True)
-                await asyncio.sleep(wait)
+                # Short naps against the wall clock: a long sleep doesn't count
+                # time the Mac spends asleep, so it would wake hours late.
+                until = time.time() + wait
+                while time.time() < until:
+                    await asyncio.sleep(min(300.0, until - time.time()))
                 self._checked = 0.0
 
     async def turn(self, system, user, session=None, resume=False, schema=None, effort=None,

@@ -80,7 +80,7 @@ def run_book(book, chapters, seeds, model):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--wait-pid", type=int)
-    ap.add_argument("--model", default="gemini-4-hydrogen-medium")
+    ap.add_argument("--model", default="gemini-4-hydrogen-low")  # pilot 2026-12-14: same speakers as medium, half the output
     ap.add_argument("books", nargs="+", help="book=chapters.jsonl[+seed.jsonl...]")
     args = ap.parse_args()
     if args.wait_pid:
