@@ -222,7 +222,9 @@ HAIKU_USD_PER_M_OUT = 0.50
 class AnthropicChat:
     """Ask answers from Claude via the official Anthropic SDK. Answers are 1-4
     sentences grounded in the prompt, so thinking is off and effort low: the
-    cost per question stays ~4K input tokens + a short reply."""
+    cost per question stays one prompt + a short reply. Haiku 5.5 counts ~0.8
+    tokens per character: measured 2026-12-15, a lean prompt is ~9-13K input
+    tokens (~$0.0015 a question with the reply)."""
 
     name = ANTHROPIC
 

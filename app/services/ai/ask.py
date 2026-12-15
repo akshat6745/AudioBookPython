@@ -31,7 +31,7 @@ from app.services.ai.provider import ChatProvider
 # covered by their summaries. Keeps the first question on a long web novel fast.
 INDEX_CHAPTERS = 80
 FTS_ROWS_PER_INSERT = 25  # 4 params each: D1 allows 100 bound params per query
-RETRIEVE = 6  # passages of ~CHUNK_WORDS words
+RETRIEVE = 4  # passages of ~CHUNK_WORDS words (6 -> 4, 2026-12-15: same eval score, ~23% fewer tokens)
 CHUNK_WORDS = 150
 CHUNK_MAX_WORDS = 300
 PASSAGE_BEFORE = 1  # passages of context sent before each matched one
@@ -49,13 +49,13 @@ EMBED_CHARS = 1200
 QUERY_PREFIX = ("Instruct: Given a question about a novel, retrieve passages that "
                 "answer it\nQuery: ")
 EXCERPT_CHARS = 600
-RECENT_WORDS = 1000
-CAST_IN_PROMPT = 20
+RECENT_WORDS = 500
+CAST_IN_PROMPT = 10
 FACTS_PER_CHARACTER = 4
 NAMED_FACTS = 12
 SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
-ANSWER_MAX_TOKENS = 350
+ANSWER_MAX_TOKENS = 600  # Haiku 5.5 counts ~0.8 tokens/char: 350 cut ~half the answers
 MAX_QUESTION_CHARS = 300
 # Big-picture questions ("Sunny's whole development", "the story so far"):
 # answered from the summary pyramid and character timelines (arcs.py), with
@@ -64,7 +64,7 @@ BIG_PASSAGES = 3
 BIG_RECENT_WORDS = 300
 BIG_CAST = 6
 BIG_FACTS = 8
-BIG_ANSWER_MAX_TOKENS = 600
+BIG_ANSWER_MAX_TOKENS = 1200
 BIG_STORY_WORDS = 1800      # story summaries in the packet: finer detail while it fits
 BIG_SINCE_WORDS = 900       # ... after a character's timeline
 
