@@ -224,7 +224,7 @@ class AnthropicChat:
     sentences grounded in the prompt, so thinking is off and effort low: the
     cost per question stays one prompt + a short reply. Haiku 5.5 counts ~0.8
     tokens per character: measured 2026-12-15, a lean prompt is ~9-13K input
-    tokens (~$0.0015 a question with the reply)."""
+    tokens plus ~700 output tokens (~$0.0016 a question)."""
 
     name = ANTHROPIC
 

@@ -55,7 +55,7 @@ FACTS_PER_CHARACTER = 4
 NAMED_FACTS = 12
 SUMMARY_CHAPTERS = 5
 HISTORY_TURNS = 3
-ANSWER_MAX_TOKENS = 600  # Haiku 5.5 counts ~0.8 tokens/char: 350 cut ~half the answers
+ANSWER_MAX_TOKENS = 2500  # a safety stop, not a length: Haiku 5.5 answers measured 300-2100 tokens (~1.7/char)
 MAX_QUESTION_CHARS = 300
 # Big-picture questions ("Sunny's whole development", "the story so far"):
 # answered from the summary pyramid and character timelines (arcs.py), with
@@ -64,7 +64,7 @@ BIG_PASSAGES = 3
 BIG_RECENT_WORDS = 300
 BIG_CAST = 6
 BIG_FACTS = 8
-BIG_ANSWER_MAX_TOKENS = 1200
+BIG_ANSWER_MAX_TOKENS = 4000  # recaps measured up to ~3600
 BIG_STORY_WORDS = 1800      # story summaries in the packet: finer detail while it fits
 BIG_SINCE_WORDS = 900       # ... after a character's timeline
 
