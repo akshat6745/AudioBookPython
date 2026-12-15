@@ -11,7 +11,7 @@ pydantic-settings==2.2.1
 gunicorn==21.2.0
 ebooklib==0.19
 python-multipart==0.0.9
-Brotli==1.1.0
+Brotli==1.2.1  # httpx2 (via anthropic) needs >=1.2: older breaks decoding API replies
 structlog==24.1.0
 stream-zip==0.0.76
 supabase

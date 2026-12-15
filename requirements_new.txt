@@ -6,7 +6,7 @@ annotated-types==0.7.0
 anyio==4.9.0
 attrs==25.3.0
 beautifulsoup4==4.12.3
-Brotli==1.1.0
+Brotli==1.2.1  # httpx2 (via anthropic) needs >=1.2: older breaks decoding API replies
 CacheControl==0.14.3
 cachetools==5.5.2
 certifi==2025.6.15
