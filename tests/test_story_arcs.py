@@ -575,6 +575,32 @@ def test_a_character_telling_a_whole_chapter_keeps_it():
     assert insights.told_by({**said, 2: "Filby"}, paras, cast) == ""
 
 
+def test_a_character_already_met_keeps_three_or_more_lines():
+    cast = [{"name": "Billy Bones", "aliases": ["the captain"]}]
+    said = {1: "Billy Bones", 2: "Billy Bones", 3: "Billy Bones", 4: "Flint", 5: "Flint", 6: "Flint"}
+    assert insights.recurring_speakers(said, cast) == {"Billy Bones"}
+    assert insights.recurring_speakers({1: "Billy Bones", 2: "Billy Bones"}, cast) == set()
+
+
+def test_the_texts_own_said_tag_wins():
+    cast = [{"name": "Alice", "aliases": []}, {"name": "The Gryphon", "aliases": ["Gryphon"]},
+            {"name": "Sherlock Holmes", "aliases": ["Holmes"]}, {"name": "Mycroft Holmes", "aliases": []}]
+    tag = insights.tagged_speaker
+    assert tag("“Oh, a song,” Alice replied, so eagerly that the Gryphon said, “Hm!”", cast) == "Alice"
+    assert tag("“Come on!” cried the Gryphon.", cast) == "The Gryphon"
+    assert tag("“Quite so,” said Holmes.", cast) == ""              # two Holmeses
+    assert tag("“Quite so,” said the stranger.", cast) == ""
+    assert tag("“Under the sea—” (“I haven't,” said Alice)", cast) == ""
+    assert tag("“Hello,” he said to Alice.", cast) == ""
+
+
+def test_a_cut_name_never_ends_in_a_small_word():
+    words = insights.text_words(["the youth and the time in the garden"])
+    assert insights.name_in_text("the youth in the poem", words) == "the youth"
+    assert insights.guard_speaker("The Time Traveller", words,
+                                  insights._known_names([{"name": "Time Traveller"}])) == "The Time Traveller"
+
+
 def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
     # Monte Cristo ch 9: Villefort's speech lacks its closing quote in the book.
     paras = ["“Ah,” said Villefort, “go and rejoin your friends.",

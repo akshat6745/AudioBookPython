@@ -635,11 +635,15 @@ def name_in_text(name: str, words: set[str]) -> str:
         if w and (w in words or core.group(0).lower() in words or w in _NAME_STOPWORDS):
             kept.append(tok)
     out = " ".join(kept).strip(" ,;:-")
+    out = re.sub(r"(?:\s+(?:the|a|an|of|in|on|at|with|and|to|from|who))+$", "", out)
     return out if _name_words(out) else ""
 
 
 def _known_names(cast: list[dict]) -> set[str]:
-    return {n.lower() for c in cast for n in [c.get("name", ""), *c.get("aliases", [])] if n}
+    """Lower-case names and aliases, each with and without a leading "the"
+    ("Time Traveller" is the known "The Time Traveller")."""
+    names = {n.lower() for c in cast for n in [c.get("name", ""), *c.get("aliases", [])] if n}
+    return names | {n[4:] for n in names if n.startswith("the ")} | {f"the {n}" for n in names}
 
 
 def guard_names(characters: list[dict], words: set[str], cast: list[dict]) -> list[dict]:
@@ -692,6 +696,34 @@ def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
             return any(re.search(r"\b(?!The\b)[A-Z]", n)
                        and alias_grounded(n, words) for n in names)
     return False
+
+
+def recurring_speakers(speakers: dict[int, str], cast: list[dict]) -> set[str]:
+    """Characters met in earlier chapters who are given three or more lines
+    here. The text may only say "the captain" or "my mother", so their name
+    need not be in it; one or two such lines are more likely a leak."""
+    names, known = list(speakers.values()), _known_names(cast)
+    return {n for n in set(names) if names.count(n) >= 3 and n.lower() in known}
+
+
+_TAG_AFTER = re.compile(
+    rf"^\s*“[^”]*”\s*(?:(?:{_SAY})\s+(?P<a>{{name}})|(?P<b>{{name}})\s+(?:{_SAY}))\b".replace(
+        "{name}", r"(?:[Tt]he |Mr\. |Mrs\. |Miss |Dr\. |Lord |Lady )?[A-Z][\w’'-]+(?: [A-Z][\w’'-]+)*"))
+
+
+def tagged_speaker(paragraph: str, cast: list[dict]) -> str:
+    """The cast member the text itself names right after the opening quote
+    (“...,” said Alice / “...,” Alice replied). '' when there is no such tag or
+    the name could mean more than one of the cast."""
+    m = _TAG_AFTER.match(paragraph)
+    if not m:
+        return ""
+    said = re.sub(r"^the ", "", (m["a"] or m["b"]).lower())
+    hits = {c["name"] for c in cast for n in [c["name"], *c.get("aliases", [])]
+            if re.sub(r"^the ", "", n.lower()) == said}
+    # "Holmes" is also part of "Mycroft Holmes": then the tag settles nothing.
+    near = {c["name"] for c in cast if said in re.findall(r"[\w’'-]+", c["name"].lower())}
+    return hits.pop() if len(hits) == 1 and len(hits | near) == 1 else ""
 
 
 def told_by(speakers: dict[int, str], paragraphs: list[str], cast: list[dict]) -> str:
@@ -1036,9 +1068,11 @@ async def analyse_speakers(
     words = text_words(paragraphs)
     allowed = _known_names(cast) | _known_names(characters)
     teller = told_by(speakers, paragraphs, cast)
+    regular = recurring_speakers(speakers, cast)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
-                if n == teller or speaker_here(n, words, merged)}
+                if n == teller or n in regular or speaker_here(n, words, merged)}
     speakers = {i: canonical_speaker(n, merged) for i, n in speakers.items() if n}
+    speakers = {i: tagged_speaker(paragraphs[i], merged) or n for i, n in speakers.items()}
     speakers = bracket_speaker(fill_speech_runs(speakers, paragraphs), paragraphs)
     speakers = narrator_lines(speakers, paragraphs)
     return speakers, failed

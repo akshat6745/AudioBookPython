@@ -332,7 +332,7 @@ def test_lean_run_switches_off_to_production_calls():
     rt = Scripted()
     lean = L.Lean(session=False, prompt_json=True, compact=True, effort_low=False, pack=False)
     out = run([chapter(1, CH1)], lean, rt)
-    assert all(t["session"] is None and t["effort"] is None for t in rt.turns)
+    assert all(t["session"] is None and t["effort"] == "medium" for t in rt.turns)
     sp = [t for t in rt.turns if t["tag"] == "speakers"][0]["user"]
     assert "[1] “Where is the map?”" in sp          # text sent again without a session
     assert "thread_id" not in out[1]
@@ -469,3 +469,69 @@ def test_defaults_are_the_measured_best_settings():
     assert (d.session, d.big, d.prompt_json, d.compact, d.effort_low, d.think_off, d.pack) == \
         (True,) * 7
     assert d.threads is False and d.prev_summary is False
+    assert d.events and d.reask
+
+
+class Sloppy(Scripted):
+    """Writes a summary over the word cap and leaves out one spoken line."""
+
+    async def turn(self, system, user, session=None, **k):
+        if "is too long" in user:
+            self.turns.append({"tag": k.get("tag"), "user": user, "session": session,
+                               "resume": k.get("resume"), "effort": k.get("effort"), "schema": False})
+            return {"chapters": [{"k": 1, "summary": "Silver has the map and the boat sails."}]}
+        out = await super().turn(system, user, session=session, **k)
+        if "chapters" in out:
+            out["chapters"][0]["summary"] = "word " * 95
+            out["chapters"][0]["events"] = [[1, "Jim asks for the map"]]
+        elif "left out" not in user:
+            out["s"] = out["s"][:1]
+        return out
+
+
+def test_long_summary_is_shortened_and_skipped_lines_are_asked_again():
+    rt = Sloppy()
+    # the scripted runtime reads the paragraph numbers from "Who speaks in paragraphs: "
+    ask = L.LeanRun.call
+
+    async def call(self, unit, user, schema, validate, tag):
+        if "left out" in user:
+            nums = user.rsplit(": ", 1)[1]
+            user = f"left out\n\n{CAST_LINE}\n\nWho speaks in paragraphs: {nums}"
+        return await ask(self, unit, user, schema, validate, tag)
+    L.LeanRun.call = call
+    try:
+        out = run([chapter(1, CH1)], L.Lean(), rt)
+    finally:
+        L.LeanRun.call = ask
+    assert out[1]["summary"] == "Silver has the map and the boat sails."
+    assert out[1]["events"] == [[1, "Jim asks for the map"]]
+    assert out[1]["speakers"] == {"1": "Jim Hawkins", "2": "Long John Silver"}
+    assert out[1]["speaker_lines_missing"] == 0
+
+
+CAST_LINE = "Known cast: Jim Hawkins (also Jim); Long John Silver (also Silver)"
+
+
+def test_summary_check_keeps_good_fixes_bad_and_flags_what_fails_twice():
+    import check_summaries as C
+
+    class Checker:
+        invalid_exc = ValueError
+
+        async def turn(self, system, user, **k):
+            out = []
+            for i, block in enumerate(user.split("=== Chapter ")[1:], 1):
+                s = block.split("to check ---\n")[1]
+                bad = "BAD" in s
+                out.append({"k": i, "problems": [{"kind": "wrong", "p": 1, "why": "x"}] if bad else [],
+                            "summary": ("STILL BAD" if "TWICE" in s else "Better.") if bad else ""})
+            return {"chapters": out}
+
+    chs = [{"book": "b", "chapter": n, "summary": s, "paragraphs": ["text"]}
+           for n, s in ((1, "Fine."), (2, "BAD"), (3, "BAD TWICE"))]
+    got = asyncio.run(C.check(Checker(), chs, "low"))
+    assert [(got["b", n]["status"], got["b", n]["summary"]) for n in (1, 2, 3)] == \
+        [("ok", "Fine."), ("fixed", "Better."), ("flagged", "BAD TWICE")]
+    with pytest.raises(ValueError):
+        C.parse({"chapters": [{"k": 1, "problems": []}]}, chs)   # two chapters unanswered

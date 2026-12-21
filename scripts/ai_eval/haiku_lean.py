@@ -63,6 +63,8 @@ class Lean:
     pack: bool = True
     threads: bool = False    # measured: no gain, and worse speakers on Way of Kings (opt in)
     prev_summary: bool = False
+    events: bool = True      # list the chapter's events before writing its summary
+    reask: bool = True       # ask once more for spoken lines the reply skipped
 
     def effective(self) -> "Lean":
         """compact needs prompt_json (rows are described in the prompt)."""
@@ -368,6 +370,16 @@ def system_prompt(ins, lean: Lean) -> str:
         + "\n- Be complete: list every named person in the text, minor ones too (servants, crew, "
         "a named child), not only the main cast. Go through the text name by name.",
     ]
+    if lean.events:
+        parts.append(
+            "SUMMARY METHOD: fill \"events\" before you write \"summary\". events = the 4 to 10 "
+            "things that matter most in the chapter, in the order they happen in the text, each "
+            "[paragraph number, \"who did what\"]. Always include any death, injury, crime, "
+            "confession, reveal, decision, arrival or parting, and as the last one how the chapter "
+            "ends. Then write the summary from these events only, in the same order, in 50 to 65 "
+            "words (never above 75): the biggest event and the ending must be in it, said plainly "
+            "(\"Carter drowns\", not \"the boat comes back empty\"). Call the narrator by name when "
+            "the book gives it.")
     if lean.threads:
         parts.append(
             "- thread: the storyline this chapter continues: the id of a listed storyline, or "
@@ -414,7 +426,8 @@ def story_format(lean: Lean) -> str:
     th = (', "thread": "T2" or "new", "label": "<POV>/<timeline>", "note": "..."'
           if lean.threads else "")
     if lean.compact:
-        return ('Story reply format: {"chapters": [{"k": 1, "story": true, "summary": "...", '
+        ev = '"events": [[<paragraph>, "<event>"]], ' if lean.events else ""
+        return ('Story reply format: {"chapters": [{"k": 1, "story": true, ' + ev + '"summary": "...", '
                 '"sections": ["<summary of [Section 1]>", "..."], "moods": ["..."], '
                 '"cast": [["<name>", ["<alias>"], "<role>", "<voice_hint>", "<gender>", "<age>", '
                 '["<fact>"]]]' + th + '}]}. "sections" is [] without [Section n] markers.')
@@ -506,7 +519,7 @@ class LeanRun:
             try:
                 out = await self.rt.turn(self.system, msg, session=sess, resume=resume,
                                          schema=None if self.lean.prompt_json else schema,
-                                         effort="low" if self.lean.effort_low else None,
+                                         effort="low" if self.lean.effort_low else "medium",
                                          tag=tag + ("/retry" if attempt else ""))
                 if unit and self.lean.session:
                     unit.turns += 1
@@ -591,6 +604,10 @@ class LeanRun:
                         bad.append(f"chapter {k}: {err}")
                         continue
                     st["_thread"] = {x: e.get(x) for x in ("thread", "label", "note")}
+                    if self.lean.events:
+                        st["_events"] = e.get("events") or []
+                        if len(str(prod.get("summary") or "").split()) > I.SUMMARY_MAX_WORDS:
+                            st["_long"] = True
                     got[k] = st
                 if not got:
                     raise I.InvalidOutput("story: no valid chapter entry"
@@ -609,6 +626,7 @@ class LeanRun:
             user = "\n\n".join(head + [ask] + blocks + ["Give the story analysis."])
             schema = story_schema_wrapper(I, max(expect.values()), self.lean.threads)
             got = await self.call(unit, user, schema, validator(expect), "story")
+            await self.shorten(unit, got)
             for k, c in enumerate(unit.chs, 1):
                 if k in got:
                     out[c["chapter"]].append(got[k])
@@ -625,6 +643,34 @@ class LeanRun:
             got = await self.call(unit, user, schema, validator({1: max(nsec, 1)}), "story")
             out[c["chapter"]].append({**got[1], "_part": part})
         return out
+
+    async def shorten(self, unit: Unit, got: dict[int, dict]) -> None:
+        """Summaries over the word cap would be cut mid-sentence: ask for
+        shorter ones in the same session. If that fails they are cut as before."""
+        I = self.ins
+        long = [k for k, st in got.items() if st.pop("_long", False)]
+        if not long or not self.lean.session:
+            return
+
+        def v(raw):
+            new = {}
+            for e in raw.get("chapters") or [] if isinstance(raw, dict) else []:
+                if isinstance(e, dict) and e.get("k") in long:
+                    s = str(e.get("summary") or "").strip()
+                    if s and len(s.split()) <= I.SUMMARY_MAX_WORDS:
+                        new[e["k"]] = s
+            if set(new) != set(long):
+                raise I.InvalidOutput(f"summaries must be under {I.SUMMARY_MAX_WORDS} words")
+            return new
+        try:
+            new = await self.call(
+                unit, f"The summary of chapter {', '.join(map(str, long))} is too long. Write it again "
+                "in 50 to 65 words, keeping the biggest event and the ending. Reply as "
+                '{"chapters": [{"k": 1, "summary": "..."}]}.', None, v, "shorten")
+        except (I.PermanentJobError, RuntimeError):
+            return
+        for k, s in new.items():
+            got[k]["summary"] = s
 
     async def finish_story(self, unit: Unit, c: dict, stories: list[dict], cast) -> dict:
         """Mirrors the end of insights.analyse_story."""
@@ -665,7 +711,8 @@ class LeanRun:
         for s in stories:
             moods += [m for m in s["mood_tags"] if m not in moods]
         return {"summary": summary, "characters": characters, "mood_tags": moods[:3],
-                "story": True, "sections": section_rows}
+                "story": True, "sections": section_rows,
+                "events": [e for s in stories for e in s.get("_events") or []]}
 
     # ── speakers ──
     def finish_speakers(self, raw: dict[int, str], paragraphs, cast, characters) -> dict[int, str]:
@@ -675,9 +722,11 @@ class LeanRun:
         words = I.text_words(paragraphs)
         allowed = I._known_names(cast) | I._known_names(characters)
         teller = I.told_by(raw, paragraphs, cast)
+        regular = I.recurring_speakers(raw, cast)
         sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items()
-              if n == teller or I.speaker_here(n, words, merged)}
+              if n == teller or n in regular or I.speaker_here(n, words, merged)}
         sp = {i: I.canonical_speaker(n, merged) for i, n in sp.items() if n}
+        sp = {i: I.tagged_speaker(paragraphs[i], merged) or n for i, n in sp.items()}
         sp = I.bracket_speaker(I.fill_speech_runs(sp, paragraphs), paragraphs)
         return I.narrator_lines(sp, paragraphs)
 
@@ -772,6 +821,28 @@ class LeanRun:
                     ch, i = unit.local(g)
                     delivery[ch][i] = d
                 stats[chunk[0][0]]["bad_rows"] += acc["bad_rows"]
+            paras_of = {c["chapter"]: c["paragraphs"] for c in story_chs}
+            left = [(ch, g) for ch, g in jobs if unit.local(g)[1] not in raw[ch]
+                    and paras_of[ch][unit.local(g)[1]].lstrip(" _*").startswith("“")]
+            if self.lean.reask and left:
+                dl, acc = {}, {"bad_rows": 0}
+                nums = ", ".join(str(g) for _, g in left)
+                try:
+                    got = await self.call(
+                        unit, "Your replies left out these paragraphs, which open with speech. Give "
+                        "one row for every one of them that is spoken, also when the speaker is the "
+                        f"same as before or is telling a long story: {nums}", I.speaker_schema(True),
+                        validator({g for _, g in left}, dl, acc), "speakers")
+                except (I.PermanentJobError, RuntimeError):
+                    got = {}
+                for g, name in got.items():
+                    ch, i = unit.local(g)
+                    raw[ch][i] = name
+                    stats[ch]["returned"] += 1
+                    stats[ch]["reasked"] = stats[ch].get("reasked", 0) + 1
+                for g, d in dl.items():
+                    ch, i = unit.local(g)
+                    delivery[ch][i] = d
         else:
             for c in story_chs:
                 ch, paras, q = c["chapter"], c["paragraphs"], quoted[c["chapter"]]
@@ -796,11 +867,13 @@ class LeanRun:
                     raw[ch].update(got)
                     stats[ch]["returned"] += len(got)
                     stats[ch]["bad_rows"] += acc["bad_rows"]
+        met = cast   # grows chapter by chapter: earlier chapters of this pack count as known
         for c in unit.chs:
             ch = c["chapter"]
             rec = recs[ch]
             if c in story_chs:
-                sp = self.finish_speakers(raw[ch], c["paragraphs"], cast, rec["characters"])
+                sp = self.finish_speakers(raw[ch], c["paragraphs"], met, rec["characters"])
+                met = I.merge_characters([met, [{**x, "facts": []} for x in rec["characters"]]])
                 rec.update(speakers={str(k): v for k, v in sorted(sp.items())},
                            delivery={str(k): v for k, v in sorted(delivery[ch].items())},
                            speaker_parts_failed=stats[ch]["failed_parts"],
