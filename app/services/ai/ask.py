@@ -114,10 +114,6 @@ class QuotaExceeded(Exception):
     pass
 
 
-class FreeAsksUsed(QuotaExceeded):
-    """A free account has asked all its free questions (total_limit)."""
-
-
 class ModelUnavailable(Exception):
     pass
 
@@ -877,17 +873,17 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
     return "\n\n".join(parts)
 
 
-async def asks_used(ai_db, user_id: str) -> int:
-    """Questions this user has had answered by the model, all days together."""
-    rows = await ai_db.query("SELECT COALESCE(SUM(asks), 0) AS n FROM ai_quota WHERE user_id = ?",
-                             [user_id])
-    return int(rows[0]["n"]) if rows else 0
+async def asks_today(ai_db, user_id: str) -> int:
+    """Questions the model answered for this user today (UTC)."""
+    rows = await ai_db.query("SELECT asks FROM ai_quota WHERE user_id = ? AND day = ?",
+                             [user_id, budget.utc_day()])
+    return int(rows[0]["asks"]) if rows else 0
 
 
 async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id: str,
               pos: Position, question: str, history: list[dict],
               read_paragraphs: Callable[[str], Any], daily_limit: int,
-              total_limit: Optional[int] = None, use_cache: bool = True, embed=None, big_picture: bool = True,
+              use_cache: bool = True, embed=None, big_picture: bool = True,
               spoilers: bool = False) -> Answer:
     """`pos` is where the listener is. Everything the model sees comes from
     before `view`: `pos` itself, or the end of the book when they turned
@@ -917,12 +913,8 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         raise ModelUnavailable("no chat model configured")
 
     day = budget.utc_day()
-    used = await ai_db.query("SELECT asks FROM ai_quota WHERE user_id = ? AND day = ?",
-                             [user_id, day])
-    if used and int(used[0]["asks"]) >= daily_limit:
+    if await asks_today(ai_db, user_id) >= daily_limit:
         raise QuotaExceeded()
-    if total_limit is not None and await asks_used(ai_db, user_id) >= total_limit:
-        raise FreeAsksUsed()
 
     await ensure_index(ai_db, d1, novel_id, view.chapter, read_paragraphs, embed)
     # A follow-up ("what did he teach her?") is searched with the previous

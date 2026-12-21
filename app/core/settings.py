@@ -96,12 +96,12 @@ class Settings(BaseSettings):
     # Server for AI_EMBED_MODEL when it is not AI_CHAT_URL (a hosted chat API
     # with a local Ollama for embeddings). Unset = AI_CHAT_URL.
     AI_EMBED_URL: Optional[str] = None
-    # Questions per user per UTC day that reach the model (Pro accounts,
-    # users.plan = 'pro', and free ones while they have free questions left).
+    # Questions per user per UTC day that reach the model: Pro accounts
+    # (users.plan = 'pro') get AI_ASK_DAILY_LIMIT, free ones
+    # AI_FREE_ASK_DAILY_LIMIT, then a 402 "Pro, stay tuned" until the next
+    # day. 0 makes Ask Pro-only. Cached answers don't count. Recaps stay free.
     AI_ASK_DAILY_LIMIT: int = 10
-    # Questions a free account gets in all, ever; then Ask is Pro (402).
-    # 0 makes Ask Pro-only. Cached answers don't count. Recaps stay free.
-    AI_FREE_ASKS: int = 5
+    AI_FREE_ASK_DAILY_LIMIT: int = 5
 
     # Local development only: a folder for a SQLite database and chapter files
     # standing in for Cloudflare D1 and R2. Unset in production.
