@@ -228,26 +228,34 @@ def test_chat_provider_trims_a_cut_off_answer_and_rejects_empty_ones():
         run(_chat_with(empty).chat("s", [{"role": "user", "content": "q"}], 50))
 
 
-def test_ask_is_pro_unless_free_accounts_get_questions(env, monkeypatch):
+def test_free_accounts_get_a_few_questions_in_all_then_ask_is_pro(env, monkeypatch):
     d1, chat = env
     _at(d1, 3, 1)
     d1.db.execute("UPDATE users SET plan = 'free' WHERE id = 'u1'")
     d1.db.commit()
-    with pytest.raises(HTTPException) as e:
-        _ask("Where did Mara hide the letter?")
-    assert e.value.status_code == 402 and not chat.calls
-    status = run(ai_api.ai_status(caller=AuthenticatedUser(id="u1", username="reader")))
-    assert status["plan"] == "free" and status["ask_daily_limit"] == 0
-    monkeypatch.setattr(settings, "AI_FREE_ASK_DAILY_LIMIT", 1, raising=False)
+    me = AuthenticatedUser(id="u1", username="reader")
+    monkeypatch.setattr(settings, "AI_FREE_ASKS", 2)
+    assert run(ai_api.ai_status(caller=me))["free_asks_left"] == 2
     assert _ask("Where did Mara hide the letter?")["source"] == "model"
-    with pytest.raises(HTTPException) as e:
-        _ask("Who rang the bell in the city?")
-    assert e.value.status_code == 429
-    d1.db.execute("UPDATE users SET plan = 'pro' WHERE id = 'u1'")
+    # Not a daily allowance: a later day doesn't give them back.
+    d1.db.execute("UPDATE ai_quota SET day = '2000-01-01' WHERE user_id = 'u1'")
     d1.db.commit()
     assert _ask("Who rang the bell in the city?")["source"] == "model"
-    status = run(ai_api.ai_status(caller=AuthenticatedUser(id="u1", username="reader")))
-    assert status == {"features": ["ask", "recap"], "plan": "pro", "ask_daily_limit": 10}
+    assert run(ai_api.ai_status(caller=me))["free_asks_left"] == 0
+    calls = len(chat.calls)
+    with pytest.raises(HTTPException) as e:
+        _ask("Who is Kell?")
+    assert e.value.status_code == 402 and "Stay tuned" in e.value.detail and len(chat.calls) == calls
+    monkeypatch.setattr(settings, "AI_FREE_ASKS", 0)
+    with pytest.raises(HTTPException) as e:
+        _ask("Who is Kell?")
+    assert e.value.status_code == 402
+    assert run(ai_api.ai_status(caller=me))["ask_daily_limit"] == 0
+    d1.db.execute("UPDATE users SET plan = 'pro' WHERE id = 'u1'")
+    d1.db.commit()
+    assert _ask("Who is Kell?")["source"] == "model"
+    assert run(ai_api.ai_status(caller=me)) == {"features": ["ask", "recap"], "plan": "pro",
+                                                "ask_daily_limit": 10, "free_asks_left": None}
 
 
 def test_hosted_chat_api_gets_its_key_and_embeddings_can_live_elsewhere(monkeypatch):

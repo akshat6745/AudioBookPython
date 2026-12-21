@@ -22,19 +22,29 @@ router = APIRouter()
 RECAP_CHAPTERS = 3
 
 
+FREE_ASKS_USED = ("You've used your {n} free questions. Asking about the story is part of Pro, "
+                  "coming soon. Stay tuned!")
+
+
 def _ask_limit(plan: str) -> int:
-    return settings.AI_ASK_DAILY_LIMIT if plan == "pro" else settings.AI_FREE_ASK_DAILY_LIMIT
+    """Questions a day; 0 when Ask is Pro-only for this plan."""
+    return settings.AI_ASK_DAILY_LIMIT if plan == "pro" or settings.AI_FREE_ASKS > 0 else 0
 
 
 @router.get("/ai/status")
 async def ai_status(caller: AuthenticatedUser = Depends(get_current_user)):
     """Which AI features the server has switched on, so the app can hide the
-    rest, and the caller's plan with its daily question allowance."""
-    rows = await get_d1_client().query("SELECT plan FROM users WHERE username = ?",
+    rest, and the caller's plan with its question allowance: free accounts
+    see how many of their free questions are left (null on Pro)."""
+    rows = await get_d1_client().query("SELECT id, plan FROM users WHERE username = ?",
                                        [caller.username])
     plan = (rows[0].get("plan") if rows else None) or "free"
+    left = None
+    if plan != "pro":
+        used = await ask_service.asks_used(get_ai_db(), rows[0]["id"]) if rows else 0
+        left = max(settings.AI_FREE_ASKS - used, 0)
     return {"features": sorted(ai_config.enabled_features()), "plan": plan,
-            "ask_daily_limit": _ask_limit(plan)}
+            "ask_daily_limit": _ask_limit(plan), "free_asks_left": left}
 
 
 @router.get("/ai/analysis")
@@ -221,7 +231,8 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
     )
     if not rows:
         raise HTTPException(status_code=409, detail="Start listening first, then ask.")
-    limit = _ask_limit(rows[0].get("plan") or "free")
+    plan = rows[0].get("plan") or "free"
+    limit = _ask_limit(plan)
     if limit <= 0:
         raise HTTPException(status_code=402, detail="Asking about the story is part of Pro.")
     pos = ask_service.Position(int(rows[0]["chapter_number"]),
@@ -232,8 +243,11 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
             user_id=rows[0]["user_id"], pos=pos, question=request.question.strip(),
             history=[t.model_dump() for t in request.history],
             read_paragraphs=_read_paragraphs, daily_limit=limit,
+            total_limit=None if plan == "pro" else settings.AI_FREE_ASKS,
             embed=get_embed_provider(), spoilers=request.spoilers,
         )
+    except ask_service.FreeAsksUsed:
+        raise HTTPException(status_code=402, detail=FREE_ASKS_USED.format(n=settings.AI_FREE_ASKS))
     except ask_service.QuotaExceeded:
         raise HTTPException(status_code=429,
                             detail="That's all the questions for today. Back tomorrow!")
