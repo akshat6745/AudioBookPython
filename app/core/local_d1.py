@@ -36,6 +36,16 @@ def apply_schema(db: sqlite3.Connection) -> None:
     db.commit()
 
 
+MAX_PARAMS = 100
+
+
+def _check_params(params) -> None:
+    """D1 refuses more than 100 bound parameters per query; plain SQLite
+    doesn't. Fail here too, so tests catch it before production does."""
+    if len(params or []) > MAX_PARAMS:
+        raise ValueError(f"{len(params)} bound parameters: D1 allows {MAX_PARAMS}")
+
+
 class LocalD1Client:
     """Same async query/execute interface as app.core.d1_client.D1Client."""
 
@@ -51,6 +61,7 @@ class LocalD1Client:
         apply_schema(self.db)
 
     async def query(self, sql: str, params: list | None = None) -> list[dict]:
+        _check_params(params)
         with self._lock:
             cur = self.db.execute(sql, params or [])
             rows = [dict(r) for r in cur.fetchall()]
@@ -58,6 +69,7 @@ class LocalD1Client:
             return rows
 
     async def execute(self, sql: str, params: list | None = None) -> dict:
+        _check_params(params)
         with self._lock:
             cur = self.db.execute(sql, params or [])
             self.db.commit()

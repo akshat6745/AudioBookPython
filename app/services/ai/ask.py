@@ -30,7 +30,7 @@ from app.services.ai.provider import ChatProvider
 # Only the most recent chapters are indexed for search; older ones are still
 # covered by their summaries. Keeps the first question on a long web novel fast.
 INDEX_CHAPTERS = 80
-FTS_ROWS_PER_INSERT = 25  # 4 params each: D1 allows 100 bound params per query
+FTS_ROWS_PER_INSERT = 20  # 5 params each: D1 allows 100 bound params per query
 RETRIEVE = 4  # passages of ~CHUNK_WORDS words (6 -> 4, 2026-12-15: same eval score, ~23% fewer tokens)
 CHUNK_WORDS = 150
 CHUNK_MAX_WORDS = 300

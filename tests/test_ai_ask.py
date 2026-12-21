@@ -597,3 +597,15 @@ def test_analysis_status_counts_chapters_and_live_jobs(env, monkeypatch):
     assert got == {"book": {"analysed": 4, "active": 0}, "other": {"analysed": 0, "active": 2}}
     monkeypatch.setattr(settings, "AI_FEATURES", "", raising=False)
     assert run(ai_api.ai_analysis(caller=reader)) == {"novels": {}}
+
+
+def test_indexing_a_long_chapter_stays_under_d1s_parameter_limit(env):
+    """D1 allows 100 bound parameters per query (the local client enforces it
+    too): 125 made every first question on a real book fail in production."""
+    d1, _ = env
+    long_chapter = [f"Paragraph {i}. " + "The rain fell on Vell. " * 40 for i in range(120)]
+    run(ask_service.ensure_index(d1, d1, "book", 1, lambda key: long_chapter))
+    n = d1.rows("SELECT COUNT(*) AS n FROM chunk_fts WHERE novel_id = 'book' AND chapter_number = 1")[0]["n"]
+    assert n > 2 * ask_service.FTS_ROWS_PER_INSERT
+    with pytest.raises(ValueError, match="D1 allows 100"):
+        run(d1.query("SELECT 1 WHERE 1 IN (" + ",".join("?" * 101) + ")", list(range(101))))
