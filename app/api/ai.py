@@ -26,8 +26,17 @@ FREE_ASKS_USED = ("You've used today's {n} free questions. More tomorrow, or ask
                   "like with Pro, coming soon. Stay tuned!")
 
 
-def _ask_limit(plan: str) -> int:
+NO_CAP = 10**9
+
+
+def _unlimited(username: str) -> bool:
+    return username.lower() in {u.strip().lower() for u in settings.AI_UNLIMITED_USERS.split(",") if u.strip()}
+
+
+def _ask_limit(plan: str, username: str = "") -> int:
     """Questions a day; 0 when Ask is Pro-only for this plan."""
+    if username and _unlimited(username):
+        return NO_CAP
     return settings.AI_ASK_DAILY_LIMIT if plan == "pro" else settings.AI_FREE_ASK_DAILY_LIMIT
 
 
@@ -39,6 +48,9 @@ async def ai_status(caller: AuthenticatedUser = Depends(get_current_user)):
     rows = await get_d1_client().query("SELECT id, plan FROM users WHERE username = ?",
                                        [caller.username])
     plan = (rows[0].get("plan") if rows else None) or "free"
+    if _unlimited(caller.username):   # no cap: shown like Pro, with no daily number
+        return {"features": sorted(ai_config.enabled_features()), "plan": "pro",
+                "ask_daily_limit": None, "free_asks_left": None}
     left = None
     if plan != "pro":
         used = await ask_service.asks_today(get_ai_db(), rows[0]["id"]) if rows else 0
@@ -231,8 +243,8 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
     )
     if not rows:
         raise HTTPException(status_code=409, detail="Start listening first, then ask.")
-    plan = rows[0].get("plan") or "free"
-    limit = _ask_limit(plan)
+    plan = "pro" if _unlimited(caller.username) else rows[0].get("plan") or "free"
+    limit = _ask_limit(plan, caller.username)
     if limit <= 0:
         raise HTTPException(status_code=402, detail="Asking about the story is part of Pro.")
     pos = ask_service.Position(int(rows[0]["chapter_number"]),

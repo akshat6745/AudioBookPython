@@ -260,6 +260,24 @@ def test_free_accounts_get_a_few_questions_a_day_then_pro(env, monkeypatch):
                                                 "ask_daily_limit": 10, "free_asks_left": None}
 
 
+def test_the_owner_has_no_daily_cap(env, monkeypatch):
+    d1, chat = env
+    _at(d1, 3, 1)
+    d1.db.execute("UPDATE users SET plan = 'free' WHERE id = 'u1'")
+    d1.db.commit()
+    monkeypatch.setattr(settings, "AI_FREE_ASK_DAILY_LIMIT", 1)
+    monkeypatch.setattr(settings, "AI_UNLIMITED_USERS", "someone, Reader")
+    for q in ["Where did Mara hide the letter?", "Who rang the bell in the city?", "Who is Kell?"]:
+        assert _ask(q)["source"] == "model"
+    me = AuthenticatedUser(id="u1", username="reader")
+    assert run(ai_api.ai_status(caller=me)) == {"features": ["ask", "recap"], "plan": "pro",
+                                                "ask_daily_limit": None, "free_asks_left": None}
+    monkeypatch.setattr(settings, "AI_UNLIMITED_USERS", "")
+    with pytest.raises(HTTPException) as e:
+        _ask("Who sent the letter to Mara?")
+    assert e.value.status_code == 402
+
+
 def test_hosted_chat_api_gets_its_key_and_embeddings_can_live_elsewhere(monkeypatch):
     """Gemini's OpenAI-compatible API: the key and reasoning_effort reach the
     chat call; a separate embed server never sees the chat key."""

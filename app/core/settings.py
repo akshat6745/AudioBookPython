@@ -102,6 +102,9 @@ class Settings(BaseSettings):
     # day. 0 makes Ask Pro-only. Cached answers don't count. Recaps stay free.
     AI_ASK_DAILY_LIMIT: int = 10
     AI_FREE_ASK_DAILY_LIMIT: int = 5
+    # Usernames with no per-user daily cap (the owner), comma-separated.
+    # The app-wide AI budget still applies to them.
+    AI_UNLIMITED_USERS: str = ""
 
     # Local development only: a folder for a SQLite database and chapter files
     # standing in for Cloudflare D1 and R2. Unset in production.
