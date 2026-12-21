@@ -228,6 +228,38 @@ def test_chat_provider_trims_a_cut_off_answer_and_rejects_empty_ones():
         run(_chat_with(empty).chat("s", [{"role": "user", "content": "q"}], 50))
 
 
+def test_hosted_chat_api_gets_its_key_and_embeddings_can_live_elsewhere(monkeypatch):
+    """Gemini's OpenAI-compatible API: the key and reasoning_effort reach the
+    chat call; a separate embed server never sees the chat key."""
+    import httpx
+    from app.services.ai import provider
+    gem = "https://generativelanguage.googleapis.com/v1beta/openai"
+    monkeypatch.setattr(settings, "AI_CHAT_PROVIDER", "local", raising=False)
+    monkeypatch.setattr(settings, "AI_CHAT_URL", gem, raising=False)
+    monkeypatch.setattr(settings, "AI_CHAT_MODEL", "gemini-flash-lite", raising=False)
+    monkeypatch.setattr(settings, "AI_CHAT_API_KEY", "k-test", raising=False)
+    monkeypatch.setattr(settings, "AI_CHAT_REASONING_EFFORT", "none", raising=False)
+    monkeypatch.setattr(settings, "AI_EMBED_MODEL", "qwen3-embedding:0.6b", raising=False)
+    monkeypatch.setattr(settings, "AI_EMBED_URL", "http://127.0.0.1:11434/v1", raising=False)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                                          "message": {"content": "Holmes."}}]})
+    chat = provider.get_chat_provider()
+    chat._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    text, _ = run(chat.chat("s", [{"role": "user", "content": "q"}], 50))
+    body = json.loads(seen[0].content)
+    assert text == "Holmes." and str(seen[0].url) == gem + "/chat/completions"
+    assert seen[0].headers["authorization"] == "Bearer k-test"
+    assert body["reasoning_effort"] == "none" and body["model"] == "gemini-flash-lite"
+    embed = provider.get_embed_provider()
+    assert embed.base_url == "http://127.0.0.1:11434/v1" and embed._headers == {}
+    monkeypatch.setattr(settings, "AI_EMBED_URL", None, raising=False)
+    assert provider.get_embed_provider()._headers == {"Authorization": "Bearer k-test"}
+
+
 def test_passages_have_context_and_say_who_speaks(env, monkeypatch):
     """The Reen mix-up: "My brother caught her..." is Kelsier's line about his
     own brother; out of context a small model pinned it on Vin's brother."""

@@ -164,7 +164,8 @@ class OpenAICompatChat:
     name = SELF_HOSTED
 
     def __init__(self, base_url: str, model: str, http: Optional[httpx.AsyncClient] = None,
-                 api_key: str = "", no_think: bool = False):
+                 api_key: str = "", no_think: bool = False,
+                 reasoning_effort: Optional[str] = None):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self._http = http
@@ -175,6 +176,7 @@ class OpenAICompatChat:
         # Hybrid Qwen3 models (Workers AI's 30B) think unless told not to:
         # thinking spends the token budget and adds seconds.
         self.no_think = no_think
+        self.reasoning_effort = reasoning_effort
 
     async def chat(self, system: str, messages: list[dict], max_tokens: int):
         # Use a non-reasoning (instruct) model: a reasoning model spends the
@@ -184,6 +186,8 @@ class OpenAICompatChat:
                    "temperature": 0.1, "stream": False}
         if self.no_think:   # "/no_think" in the prompt did not stop qwen3.8 reasoning
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         http = self._http or httpx.AsyncClient(timeout=120)
         try:
             resp = await http.post(f"{self.base_url}/chat/completions", json=payload,
@@ -327,7 +331,9 @@ def get_chat_provider() -> Optional[ChatProvider]:
         return ClaudeCLIChat(settings.AI_CHAT_CLI_MODEL)
     if not settings.AI_CHAT_URL:
         return None
-    return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL)
+    return OpenAICompatChat(settings.AI_CHAT_URL, settings.AI_CHAT_MODEL,
+                            api_key=settings.AI_CHAT_API_KEY or "",
+                            reasoning_effort=settings.AI_CHAT_REASONING_EFFORT)
 
 
 class OpenAICompatEmbed:
@@ -336,17 +342,19 @@ class OpenAICompatEmbed:
     normalised, so a dot product is the cosine similarity."""
 
     def __init__(self, base_url: str, model: str, dims: int = 256,
-                 http: Optional[httpx.AsyncClient] = None):
+                 http: Optional[httpx.AsyncClient] = None, api_key: str = ""):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.dims = dims
         self._http = http
+        self._headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         http = self._http or httpx.AsyncClient(timeout=120)
         try:
             resp = await http.post(f"{self.base_url}/embeddings",
-                                   json={"model": self.model, "input": texts})
+                                   json={"model": self.model, "input": texts},
+                                   headers=self._headers)
         except httpx.HTTPError as e:
             raise ProviderError(f"embedding model unreachable: {type(e).__name__}") from e
         finally:
@@ -363,6 +371,9 @@ class OpenAICompatEmbed:
 
 
 def get_embed_provider() -> Optional[OpenAICompatEmbed]:
-    if not (settings.AI_CHAT_URL and settings.AI_EMBED_MODEL):
+    url = settings.AI_EMBED_URL or settings.AI_CHAT_URL
+    if not (url and settings.AI_EMBED_MODEL):
         return None
-    return OpenAICompatEmbed(settings.AI_CHAT_URL, settings.AI_EMBED_MODEL)
+    # A key goes only to the server it belongs to.
+    key = settings.AI_CHAT_API_KEY if url == settings.AI_CHAT_URL else None
+    return OpenAICompatEmbed(url, settings.AI_EMBED_MODEL, api_key=key or "")

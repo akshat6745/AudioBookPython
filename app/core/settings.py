@@ -83,9 +83,19 @@ class Settings(BaseSettings):
     AI_CHAT_PROVIDER: str = "local"
     AI_CHAT_CLAUDE_MODEL: str = "claude-haiku-5-5"
     AI_CHAT_CLI_MODEL: str = "haiku"
+    # Key for a hosted OpenAI-compatible AI_CHAT_URL, sent as a Bearer token.
+    # Gemini: AI_CHAT_URL=https://generativelanguage.googleapis.com/v1beta/openai
+    # with a Gemini model in AI_CHAT_MODEL. Set it in .env only.
+    AI_CHAT_API_KEY: Optional[str] = None
+    # Optional "reasoning_effort" for that model ("none" keeps a thinking
+    # model from spending the answer's token budget on thinking).
+    AI_CHAT_REASONING_EFFORT: Optional[str] = None
     # Embedding model on the same server, for search by meaning (unset = keyword
     # search only). Ollama: qwen3-embedding:0.6b.
     AI_EMBED_MODEL: Optional[str] = None
+    # Server for AI_EMBED_MODEL when it is not AI_CHAT_URL (a hosted chat API
+    # with a local Ollama for embeddings). Unset = AI_CHAT_URL.
+    AI_EMBED_URL: Optional[str] = None
     # Questions per user per UTC day that reach the model.
     AI_ASK_DAILY_LIMIT: int = 10
 
