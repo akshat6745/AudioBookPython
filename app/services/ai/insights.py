@@ -568,9 +568,14 @@ def text_words(paragraphs: list[str]) -> set[str]:
     return set(re.findall(r"[a-z][a-z'’-]+", "\n".join(paragraphs).lower()))
 
 
+_TITLE_OF = re.compile(r"(?:the )?(king|queen|prince|princess|duke|duchess|lord|lady) of ")
+
+
 def grounded(name: str, words: set[str]) -> bool:
-    """A name (or label like "guard") counts when one of its words is in the text."""
-    return bool(_name_words(name) & words)
+    """A name (or label like "guard") counts when one of its words is in the
+    text. So does the title of a "King of Hearts" the text only calls "the King"."""
+    title = _TITLE_OF.match(name.lower())
+    return bool(_name_words(name) & words) or bool(title and title.group(1) in words)
 
 
 _PROPER = re.compile(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-z'’-]{2,})")
@@ -684,20 +689,29 @@ def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
     for c in cast:
         names = [c["name"], *c.get("aliases", [])]
         if low in {n.lower() for n in names}:
-            return any(re.search(r"\b[A-Z]", n) and alias_grounded(n, words) for n in names)
+            return any(re.search(r"\b(?!The\b)[A-Z]", n)
+                       and alias_grounded(n, words) for n in names)
     return False
 
 
 def told_by(speakers: dict[int, str], paragraphs: list[str], cast: list[dict]) -> str:
     """The first-person narrator, when the model names them and the text never
     does (Dr. Watson in a story that only says "I"): at least two "I said"
-    lines, all given to one known character. '' otherwise."""
+    lines, at least four in five given to one known character. Also a character telling their tale
+    inside quotes for a whole chapter: every line is theirs, and says "I" at
+    least twice. '' otherwise."""
     quoted = set(quoted_paragraphs(paragraphs))
     names = [n for i, n in speakers.items() if i in quoted
              and _FIRST_PERSON.search(_QUOTED_SPAN.sub(" ", paragraphs[i]))]
-    if len(names) < 2 or len(set(names)) != 1 or names[0].lower() not in _known_names(cast):
+    tale = {n for i, n in speakers.items() if i in quoted}
+    if len(names) < 2 and len(tale) == 1:
+        names = [n for i, n in speakers.items() if i in quoted
+                 and re.search(r"\bI\b", paragraphs[i])]
+    name = max(set(names), key=names.count, default="")
+    n = names.count(name)
+    if n < 2 or n < 0.8 * len(names) or name.lower() not in _known_names(cast):
         return ""
-    return names[0]
+    return name
 
 
 def _contains_name(label: str, name: str) -> bool:

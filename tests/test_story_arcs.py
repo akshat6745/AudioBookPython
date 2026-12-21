@@ -554,6 +554,25 @@ def test_the_narrator_a_chapter_never_names_keeps_their_lines():
     assert insights.told_by(said, paras, []) == ""                          # not a known character
     assert insights.told_by({0: "Dr. Watson"}, paras, cast) == ""           # one line proves little
     assert insights.told_by({**said, 3: "Lestrade"}, paras, cast) == ""     # the model wavers
+    slip = {**dict.fromkeys(range(5), "Dr. Watson"), 5: "Lestrade"}
+    assert insights.told_by(slip, ["“No,” I said."] * 6, cast) == "Dr. Watson"   # one slip in six
+
+
+def test_a_character_known_only_by_title_keeps_their_lines():
+    cast = [{"name": "King of Hearts", "aliases": []},
+            {"name": "Elise", "aliases": ["the woman"]}]
+    words = insights.text_words(["“Read them,” said the King.", "The woman wept."])
+    assert insights.speaker_here("King of Hearts", words, cast)
+    assert not insights.speaker_here("Elise", words, cast)
+    assert not insights.speaker_here("King of Hearts", {"alice"}, cast)
+
+
+def test_a_character_telling_a_whole_chapter_keeps_it():
+    paras = ["“So I travelled on.", "“I stopped, and I looked round.", "“The sun was red."]
+    cast = [{"name": "Time Traveller", "aliases": []}]
+    said = dict.fromkeys(range(3), "Time Traveller")
+    assert insights.told_by(said, paras, cast) == "Time Traveller"
+    assert insights.told_by({**said, 2: "Filby"}, paras, cast) == ""
 
 
 def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
