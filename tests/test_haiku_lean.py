@@ -535,3 +535,41 @@ def test_summary_check_keeps_good_fixes_bad_and_flags_what_fails_twice():
         [("ok", "Fine."), ("fixed", "Better."), ("flagged", "BAD TWICE")]
     with pytest.raises(ValueError):
         C.parse({"chapters": [{"k": 1, "problems": []}]}, chs)   # two chapters unanswered
+
+
+class SmallChecker:
+    """Haiku's two questions: objections to each claim, then the editor's verdicts."""
+    invalid_exc = ValueError
+
+    def __init__(self, stubborn=False):
+        self.stubborn, self.asked = stubborn, []
+
+    async def turn(self, system, user, **k):
+        self.asked.append(k["tag"])
+        if k["tag"] == "claims":
+            told = user.split("to check ---\n")[1]
+            wrong = "rides" in told or self.stubborn
+            return {"events": [[1, "Jim runs beside the horse"]],
+                    "claims": [["Jim goes to the squire", 1, "ran with", "wrong" if wrong else "ok"]],
+                    "missing": [["a hat falls off", 0]]}
+        n = 1 if self.stubborn else 2
+        if "(wrong)" not in user:
+            return {"verdicts": [[1, "drop", "a detail"]], "edits": []}
+        return {"verdicts": [[1, "fix", "he runs"], [2, "drop", "a detail"]][:2],
+                "edits": [[n, "Jim runs beside Mr. Dance." if n == 2 else f"Try {len(self.asked)}."]]}
+
+
+def test_haiku_check_replaces_only_the_faulty_sentence():
+    import check_summaries as C
+    ch = {"book": "b", "chapter": 1, "paragraphs": ["A hat fell.", "Jim ran with the stirrup."]}
+    was = "Mr. Dance sets off. Jim rides with Mr. Dance. They reach the hall."
+    rt = SmallChecker()
+    got = asyncio.run(C.check_small(rt, [{**ch, "summary": was}], "medium"))["b", 1]
+    assert got["summary"] == "Mr. Dance sets off. Jim runs beside Mr. Dance. They reach the hall."
+    assert got["status"] == "fixed" and got["was"] == was and len(got["problems"]) == 1
+    assert rt.asked == ["claims", "edit", "claims"]   # a rewrite is not tested for missing details
+
+    ok = asyncio.run(C.check_small(SmallChecker(), [{**ch, "summary": "Jim runs. They arrive."}], "medium"))
+    assert ok["b", 1]["status"] == "ok" and ok["b", 1]["summary"] == "Jim runs. They arrive."
+    bad = asyncio.run(C.check_small(SmallChecker(True), [{**ch, "summary": was}], "medium"))["b", 1]
+    assert bad["status"] == "flagged" and bad["was"] == was
