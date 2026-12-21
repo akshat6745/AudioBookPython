@@ -398,7 +398,12 @@ def system_prompt(ins, lean: Lean) -> str:
                  + " A speaker the text does not name gets a short description from the text "
                  "('the talkative slave', 'a soldier'), never a cast name the text doesn't give "
                  "them. An epigraph (a quotation set before the chapter's story, often followed "
-                 "by its source) is not spoken in the scene: leave it out.")
+                 "by its source) is not spoken in the scene: leave it out."
+                 " When a character tells a story over several paragraphs, every paragraph of "
+                 "their narration is spoken by that teller, whoever it describes. A paragraph in "
+                 "it that opens with someone's quoted words (“‘Come in,’ said he.) is spoken by "
+                 "the person quoted. Answer for each of these paragraphs: never skip one because "
+                 "its speaker is the same as before.")
     if lean.prompt_json:
         parts.append(story_format(lean))
         parts.append(speaker_format(lean))
@@ -669,7 +674,8 @@ class LeanRun:
         merged = I.merge_characters([cast, characters])
         words = I.text_words(paragraphs)
         allowed = I._known_names(cast) | I._known_names(characters)
-        sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items() if I.grounded(n, words)}
+        sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items()
+              if I.speaker_here(n, words, merged)}
         sp = {i: I.canonical_speaker(n, merged) for i, n in sp.items() if n}
         sp = I.bracket_speaker(I.fill_speech_runs(sp, paragraphs), paragraphs)
         return I.narrator_lines(sp, paragraphs)

@@ -123,15 +123,29 @@ def speech_runs(paragraphs: list[str]) -> list[list[int]]:
     return runs
 
 
+_INNER_SINGLE = re.compile(r"(?:^|[\s(\[—–“\"«-])[‘'](?=\w)")
+
+
+def _retells(p: str, single: bool) -> bool:
+    """The paragraph holds a quotation inside the speech (“‘Come in,’ said
+    he.): the teller repeating someone else's words."""
+    return bool(re.search(r"[“\"«]", p) if single else _INNER_SINGLE.search(p))
+
+
 def fill_speech_runs(speakers: dict[int, str], paragraphs: list[str]) -> dict[int, str]:
     """A paragraph left without a speaker inside a multi-paragraph speech gets
-    the speech's speaker (its most frequent, earliest on a tie). A speaker the
-    model gave is never replaced: a missing closing quote in the book (Monte
-    Cristo: Villefort's speech, then "cried Dantès") would otherwise move the
-    next speaker's line to the wrong voice."""
+    the speech's speaker (its most frequent, earliest on a tie). In a story
+    told aloud, paragraphs with retold words (“‘Come in,’ said he.) may carry
+    the quoted person's name, so they don't count: with no other line to go
+    by, the blanks stay blank. A speaker the model gave is never replaced: a
+    missing closing quote in the book (Monte Cristo: Villefort's speech, then
+    "cried Dantès") would otherwise move the next speaker's line to the wrong
+    voice."""
+    single = _single_quoted(paragraphs)
     out = dict(speakers)
     for run in speech_runs(paragraphs):
-        names = [speakers[i] for i in run if speakers.get(i)]
+        names = [speakers[i] for i in run
+                 if speakers.get(i) and not _retells(paragraphs[i], single)]
         if not names:
             continue
         best = max(names, key=lambda n: (names.count(n), -names.index(n)))
@@ -659,6 +673,21 @@ def guard_speaker(name: str, words: set[str], allowed: set[str]) -> str:
     return name_in_text(name, words)
 
 
+def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
+    """Whether a speaker the model named can be in this chapter: the text uses
+    the name, or another name of the same character. A king met earlier as
+    "Wilhelm von Ormstein" still speaks where the text only says "the King of
+    Bohemia". An alias with no capitalised word ("the woman") proves nothing."""
+    if grounded(name, words):
+        return True
+    low = name.lower()
+    for c in cast:
+        names = [c["name"], *c.get("aliases", [])]
+        if low in {n.lower() for n in names}:
+            return any(re.search(r"\b[A-Z]", n) and alias_grounded(n, words) for n in names)
+    return False
+
+
 def _contains_name(label: str, name: str) -> bool:
     """`label` is `name` or holds all of its words ("Aunt Charity" ⊇ "Charity",
     "Wei Shi Kelsa" ⊇ "Kelsa")."""
@@ -981,7 +1010,7 @@ async def analyse_speakers(
     words = text_words(paragraphs)
     allowed = _known_names(cast) | _known_names(characters)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
-                if grounded(n, words)}
+                if speaker_here(n, words, merged)}
     speakers = {i: canonical_speaker(n, merged) for i, n in speakers.items() if n}
     speakers = bracket_speaker(fill_speech_runs(speakers, paragraphs), paragraphs)
     speakers = narrator_lines(speakers, paragraphs)

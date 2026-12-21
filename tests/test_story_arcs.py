@@ -514,6 +514,37 @@ def test_lines_left_blank_inside_a_speech_take_its_speaker():
     assert insights.fill_speech_runs({2: "Holmes"}, SPEECH)[0] == "Holmes"
 
 
+TOLD = [
+    "“I was shown into the office. A stout man sat there.",      # 0 the teller
+    "“‘As governess?’ he asked.",                                # 1 retold
+    "“‘Yes, sir.’",                                              # 2 retold
+    "“‘What salary?’ he asked.",                                 # 3 retold
+    "“I could hardly believe my ears.”",                         # 4 the teller
+]
+
+
+def test_retold_lines_never_give_their_speaker_to_the_tellers_narration():
+    # Sherlock Holmes, The Copper Beeches: Miss Hunter's narration went to Mr. Rucastle.
+    got = insights.fill_speech_runs({0: "Hunter", 1: "Rucastle", 3: "Rucastle"}, TOLD)
+    assert got == {0: "Hunter", 1: "Rucastle", 2: "Hunter", 3: "Rucastle", 4: "Hunter"}
+    # Only retold lines answered: the teller is unknown, so the blanks stay blank.
+    only = {1: "Rucastle", 3: "Rucastle"}
+    assert insights.fill_speech_runs(only, TOLD) == only
+    # Narration that ends in a quote doesn't name the teller either (Monte Cristo ch 45).
+    mixed = ["“The jeweller drew out a box. ‘Take your choice.’", "“The woman chose a gold chain."]
+    assert insights.fill_speech_runs({0: "Joannes"}, mixed) == {0: "Joannes"}
+
+
+def test_a_known_character_speaks_under_another_of_their_names():
+    words = insights.text_words(["“You have it!” cried the King of Bohemia to the woman."])
+    cast = [{"name": "Wilhelm von Ormstein", "aliases": ["the King of Bohemia"]},
+            {"name": "Irene Adler", "aliases": ["the woman"]}, {"name": "Godfrey Norton"}]
+    assert insights.speaker_here("Wilhelm von Ormstein", words, cast)
+    assert not insights.speaker_here("Wilhelm von Ormstein", words, [])
+    assert not insights.speaker_here("Irene Adler", words, cast)      # no name of hers here
+    assert not insights.speaker_here("Godfrey Norton", words, cast)
+
+
 def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
     # Monte Cristo ch 9: Villefort's speech lacks its closing quote in the book.
     paras = ["“Ah,” said Villefort, “go and rejoin your friends.",
