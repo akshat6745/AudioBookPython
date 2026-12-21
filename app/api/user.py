@@ -366,7 +366,9 @@ async def get_me(caller: AuthenticatedUser = Depends(get_current_user)):
 async def _enqueue_ai_lookahead(d1, novel_id: str, chapter_number: int) -> None:
     """Queue AI analysis for the chapters just ahead of this reader. Never
     fails the progress save."""
-    if not ai_config.any_enabled():
+    # No job loop (AI_RUN_JOBS=false, analysis imported offline): nothing
+    # would ever take the queued jobs.
+    if not ai_config.any_enabled() or not settings.AI_RUN_JOBS:
         return
     try:
         await ai_jobs.enqueue_lookahead(get_ai_db(), novel_id, int(chapter_number))

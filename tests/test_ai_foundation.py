@@ -145,6 +145,15 @@ def test_no_jobs_when_ai_is_off(d1, monkeypatch):
     assert _job_chapters(d1) == []
 
 
+def test_no_jobs_queued_when_the_job_loop_is_off(d1, monkeypatch):
+    """Production imports analysis offline (AI_RUN_JOBS=false): progress
+    saves must not fill a queue nothing takes."""
+    monkeypatch.setattr(settings, "AI_RUN_JOBS", False)
+    _seed_book(d1)
+    assert _save_progress(4)["status"] == "success"
+    assert _job_chapters(d1) == []
+
+
 def test_enqueue_failure_never_fails_the_progress_save(d1, monkeypatch):
     _seed_book(d1)
 
