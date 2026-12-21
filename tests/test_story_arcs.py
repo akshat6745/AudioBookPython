@@ -545,6 +545,17 @@ def test_a_known_character_speaks_under_another_of_their_names():
     assert not insights.speaker_here("Godfrey Norton", words, cast)
 
 
+def test_the_narrator_a_chapter_never_names_keeps_their_lines():
+    paras = ["“What is it, then?” I asked.", "“A patient,” he said.", "“You horrify me.”",
+             "“Stop it!” I cried."]
+    cast = [{"name": "Dr. Watson", "aliases": ["Watson"]}, {"name": "Lestrade", "aliases": []}]
+    said = {0: "Dr. Watson", 2: "Dr. Watson", 3: "Dr. Watson"}
+    assert insights.told_by(said, paras, cast) == "Dr. Watson"
+    assert insights.told_by(said, paras, []) == ""                          # not a known character
+    assert insights.told_by({0: "Dr. Watson"}, paras, cast) == ""           # one line proves little
+    assert insights.told_by({**said, 3: "Lestrade"}, paras, cast) == ""     # the model wavers
+
+
 def test_a_missing_closing_quote_never_moves_the_next_speakers_line():
     # Monte Cristo ch 9: Villefort's speech lacks its closing quote in the book.
     paras = ["“Ah,” said Villefort, “go and rejoin your friends.",

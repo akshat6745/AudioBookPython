@@ -688,6 +688,18 @@ def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
     return False
 
 
+def told_by(speakers: dict[int, str], paragraphs: list[str], cast: list[dict]) -> str:
+    """The first-person narrator, when the model names them and the text never
+    does (Dr. Watson in a story that only says "I"): at least two "I said"
+    lines, all given to one known character. '' otherwise."""
+    quoted = set(quoted_paragraphs(paragraphs))
+    names = [n for i, n in speakers.items() if i in quoted
+             and _FIRST_PERSON.search(_QUOTED_SPAN.sub(" ", paragraphs[i]))]
+    if len(names) < 2 or len(set(names)) != 1 or names[0].lower() not in _known_names(cast):
+        return ""
+    return names[0]
+
+
 def _contains_name(label: str, name: str) -> bool:
     """`label` is `name` or holds all of its words ("Aunt Charity" ⊇ "Charity",
     "Wei Shi Kelsa" ⊇ "Kelsa")."""
@@ -1009,8 +1021,9 @@ async def analyse_speakers(
     # chapters; the default voice is better than the wrong one.
     words = text_words(paragraphs)
     allowed = _known_names(cast) | _known_names(characters)
+    teller = told_by(speakers, paragraphs, cast)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()
-                if speaker_here(n, words, merged)}
+                if n == teller or speaker_here(n, words, merged)}
     speakers = {i: canonical_speaker(n, merged) for i, n in speakers.items() if n}
     speakers = bracket_speaker(fill_speech_runs(speakers, paragraphs), paragraphs)
     speakers = narrator_lines(speakers, paragraphs)

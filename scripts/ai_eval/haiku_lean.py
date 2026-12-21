@@ -674,8 +674,9 @@ class LeanRun:
         merged = I.merge_characters([cast, characters])
         words = I.text_words(paragraphs)
         allowed = I._known_names(cast) | I._known_names(characters)
+        teller = I.told_by(raw, paragraphs, cast)
         sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items()
-              if I.speaker_here(n, words, merged)}
+              if n == teller or I.speaker_here(n, words, merged)}
         sp = {i: I.canonical_speaker(n, merged) for i, n in sp.items() if n}
         sp = I.bracket_speaker(I.fill_speech_runs(sp, paragraphs), paragraphs)
         return I.narrator_lines(sp, paragraphs)
