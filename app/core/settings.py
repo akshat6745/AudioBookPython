@@ -109,9 +109,9 @@ class Settings(BaseSettings):
     # Local development only: a folder for a SQLite database and chapter files
     # standing in for Cloudflare D1 and R2. Unset in production.
     LOCAL_DATA_DIR: Optional[str] = None
-    # Local development only: a SQLite file holding just the AI tables
-    # (chapter_insights, ai_jobs, ai_usage, ...). Everything else still uses
-    # Cloudflare. Unset in production, where the AI tables live in D1.
+    # A SQLite file holding just the AI tables (chapter_insights, ai_quota,
+    # ...). Everything else still uses Cloudflare. In production it is on the
+    # ai_data volume (docker-compose.prod.yml); empty = AI tables in D1.
     AI_DB_PATH: Optional[str] = None
     
     @property

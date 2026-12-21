@@ -880,6 +880,17 @@ async def asks_today(ai_db, user_id: str) -> int:
     return int(rows[0]["asks"]) if rows else 0
 
 
+async def analysis_stamp(ai_db, novel_id: str) -> str:
+    """Changes when a book's stored analysis does (a merge while answering)."""
+    parts = []
+    for table, text in (("chapter_insights", "LENGTH(summary) + LENGTH(sections) + LENGTH(characters)"),
+                        ("story_nodes", "LENGTH(summary)"), ("character_timeline", "LENGTH(text)")):
+        r = (await ai_db.query(f"SELECT COUNT(*) AS n, TOTAL({text}) AS size, MAX(created_at) AS at "
+                               f"FROM {table} WHERE novel_id = ?", [novel_id]))[0]
+        parts.append(f"{r['n']}/{r['size']}/{r['at']}")
+    return " ".join(parts)
+
+
 async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id: str,
               pos: Position, question: str, history: list[dict],
               read_paragraphs: Callable[[str], Any], daily_limit: int,
@@ -893,6 +904,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         last = await d1.query("SELECT MAX(chapter_number) AS n FROM chapters WHERE novel_id = ?",
                               [novel_id])
         view = Position(int(last[0]["n"] or pos.chapter) + 1, 0) if last else pos
+    stamp = await analysis_stamp(ai_db, novel_id) if use_cache and not history else ""
     summaries, sections, cast = await story_so_far(ai_db, novel_id, view)
     if not history:
         hit = glossary(question, cast)
@@ -990,6 +1002,9 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     if not history and use_cache:
         await ai_db.execute(
             "INSERT OR REPLACE INTO ai_answers (key, answer) VALUES (?, ?)",
-            [cache_key(novel_id, pos, question, answerer(chat) + ("|spoilers" if spoilers else "")),
-             json.dumps({"answer": text, "chapters": chapters}, ensure_ascii=False)])
+            [key, json.dumps({"answer": text, "chapters": chapters}, ensure_ascii=False)])
+        # New analysis arrived while the model was answering: that merge has
+        # already cleared the cache, so don't leave this older answer in it.
+        if await analysis_stamp(ai_db, novel_id) != stamp:
+            await ai_db.execute("DELETE FROM ai_answers WHERE key = ?", [key])
     return answer

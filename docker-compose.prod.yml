@@ -18,6 +18,11 @@ services:
       - ENVIRONMENT=production
       - DEBUG=False
       - PORT=8080
+      # The AI tables (docs/AI_DATABASE.md). To go back to the ones in D1, put
+      # an empty `AI_DB_PATH=` line in .env and run `up -d` again.
+      - AI_DB_PATH=${AI_DB_PATH-/data/ai/ai.sqlite}
+    volumes:
+      - ai_data:/data/ai
     expose:
       - "8080"
     restart: always
@@ -53,3 +58,5 @@ volumes:
   # Holds the TLS certificates — keep it so redeploys don't re-request them.
   caddy_data:
   caddy_config:
+  # Analysis, question quotas and the search index. Never `down -v`.
+  ai_data:

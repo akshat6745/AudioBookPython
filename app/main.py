@@ -50,6 +50,19 @@ logger = structlog.get_logger()
 session = None
 
 
+def _open_ai_db() -> None:
+    """Open (or create) the AI database file before the first request. A bad
+    file must not stop the API: only the AI routes then fail."""
+    from app.core.d1_client import get_ai_db
+    if not settings.AI_DB_PATH:
+        return
+    try:
+        get_ai_db()
+    except Exception as e:  # noqa: BLE001
+        logger.error("AI database unavailable; only AI features are affected",
+                     error=f"{type(e).__name__}: {e}")
+
+
 def _start_ai_loop():
     """One AI job loop per worker, only when a feature flag is on. Every
     feature reads the same per-chapter insights, so there is one handler.
@@ -75,7 +88,12 @@ async def lifespan(app: FastAPI):
     import app.api.novels as novels_module
     novels_module.session = session
 
-    ai_task = _start_ai_loop()
+    _open_ai_db()
+    try:
+        ai_task = _start_ai_loop()
+    except Exception as e:  # noqa: BLE001
+        ai_task = None
+        logger.error("AI job loop not started", error=f"{type(e).__name__}: {e}")
 
     logger.info("Application startup complete", env=settings.ENVIRONMENT)
     yield
@@ -103,6 +121,14 @@ class NormalizeSlashesMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+def _any_localhost_origin():
+    """Local development only: the Flutter web app on any localhost port.
+    Where the AI tables live (AI_DB_PATH) says nothing about that."""
+    if settings.LOCAL_DATA_DIR or settings.is_local:
+        return r"http://(localhost|127\.0\.0\.1)(:\d+)?"
+    return None
+
+
 app.add_middleware(NormalizeSlashesMiddleware)
 # Browser clients are pinned to known origins. Native mobile clients send no
 # Origin header, so CORS doesn't apply to them. allow_credentials is False
@@ -116,9 +142,7 @@ app.add_middleware(
         "http://localhost:5000",
         "http://localhost:5001",
     ],
-    # Local development only: the Flutter web app on any localhost port.
-    allow_origin_regex=(r"http://(localhost|127\.0\.0\.1)(:\d+)?"
-                        if settings.LOCAL_DATA_DIR or settings.AI_DB_PATH else None),
+    allow_origin_regex=_any_localhost_origin(),
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],

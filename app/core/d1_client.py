@@ -80,9 +80,10 @@ _ai_db = None
 
 
 def get_ai_db():
-    """Where the AI tables live: a local SQLite file when AI_DB_PATH is set
-    (local development against real Cloudflare data), otherwise the same
-    database as everything else."""
+    """Where the AI tables live: the SQLite file at AI_DB_PATH when set (the
+    production server, or local development against real Cloudflare data),
+    otherwise the same database as everything else. Raises when the file can't
+    be opened; the next call tries again."""
     global _ai_db
     if not settings.AI_DB_PATH:
         return get_d1_client()

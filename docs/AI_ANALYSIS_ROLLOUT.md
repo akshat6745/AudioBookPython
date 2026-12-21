@@ -1,3 +1,5 @@
+> The AI database is now a Docker volume: see [AI_DATABASE.md](AI_DATABASE.md), which replaces the paths and steps below.
+
 # Novel analysis: rollout plan, hosting and user access
 
 Status 2026-12-13. Nothing here is deployed. Local results exist for several

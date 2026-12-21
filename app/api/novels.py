@@ -363,7 +363,10 @@ async def delete_novel(
         # The book's AI rows (insights, arcs, search index, cached answers).
         from app.core.d1_client import get_ai_db
         from app.services.ai.insights import forget_novel
-        ai_failed = await forget_novel(get_ai_db(), target_slug)
+        try:
+            ai_failed = await forget_novel(get_ai_db(), target_slug)
+        except Exception as e:  # noqa: BLE001  (the AI file can't be opened: finish the delete)
+            ai_failed = [f"all: {type(e).__name__}"]
         if ai_failed:
             logger.info("AI rows not deleted", novel=target_slug, tables=ai_failed)
 

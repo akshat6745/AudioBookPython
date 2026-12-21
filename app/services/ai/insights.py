@@ -26,6 +26,7 @@ import json
 import re
 from typing import Any, Awaitable, Callable
 
+from app.services.ai.db_transfer import answers_pattern
 from app.services.ai.jobs import AIRuntime, Job, PermanentJobError
 from app.services.ai.provider import InvalidOutput
 
@@ -1102,7 +1103,7 @@ async def forget_novel(ai_db, novel_id: str) -> list[str]:
     failed = []
     statements = [(f"DELETE FROM {t} WHERE novel_id = ?", [novel_id]) for t in NOVEL_TABLES]
     statements.append(("DELETE FROM ai_answers WHERE key LIKE ? ESCAPE '\\'",
-                       [novel_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + ":%"]))
+                       [answers_pattern(novel_id)]))
     for sql, params in statements:
         try:
             await ai_db.execute(sql, params)

@@ -34,6 +34,7 @@ if [ $mode = offline ]; then
 else
   cd $repo
   unset LOCAL_DATA_DIR
+  export ENVIRONMENT=local  # .env says production, which refuses localhost web apps
   export AI_DB_PATH=$data/ai.sqlite
 fi
 echo "Backend ($mode): http://127.0.0.1:$port  AI_FEATURES=$AI_FEATURES AI_RUN_JOBS=$AI_RUN_JOBS"

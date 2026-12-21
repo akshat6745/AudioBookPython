@@ -30,6 +30,9 @@ COPY . .
 
 RUN chown -R appuser:appuser /app
 
+# Mount point of the ai_data volume: a new volume takes this folder's owner.
+RUN mkdir -p /data/ai && chown appuser:appuser /data/ai
+
 ENV HOST=0.0.0.0
 ENV PORT=8080
 ENV ENVIRONMENT=production
