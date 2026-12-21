@@ -23,6 +23,9 @@ def apply_schema(db: sqlite3.Connection) -> None:
     cols = {r[1] for r in db.execute("PRAGMA table_info(chapters)")}
     if "italic_paragraphs" not in cols:  # local files made before italic marking
         db.execute("ALTER TABLE chapters ADD COLUMN italic_paragraphs TEXT")
+    cols = {r[1] for r in db.execute("PRAGMA table_info(users)")}
+    if "plan" not in cols:  # local files made before the Pro plan
+        db.execute("ALTER TABLE users ADD COLUMN plan TEXT NOT NULL DEFAULT 'free'")
     db.executescript((SQL_DIR / "add_ai.sql").read_text())
     db.executescript((SQL_DIR / "add_story_arcs.sql").read_text())
     cols = {r[1] for r in db.execute("PRAGMA table_info(chapter_insights)")}

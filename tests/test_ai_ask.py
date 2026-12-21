@@ -44,7 +44,7 @@ class FakeChat:
 @pytest.fixture
 def env(monkeypatch):
     d1 = SqliteD1()
-    d1.db.execute("INSERT INTO users (id, username, password) VALUES ('u1', 'reader', 'x')")
+    d1.db.execute("INSERT INTO users (id, username, password, plan) VALUES ('u1', 'reader', 'x', 'pro')")
     d1.db.execute("INSERT INTO novels (id, title, is_public) VALUES ('book', 'Book', 1)")
     for n in TEXT:
         d1.db.execute("INSERT INTO chapters (id, novel_id, chapter_number, title, r2_content_path) "
@@ -226,6 +226,28 @@ def test_chat_provider_trims_a_cut_off_answer_and_rejects_empty_ones():
     empty = {"choices": [{"finish_reason": "length", "message": {"content": ""}}]}
     with pytest.raises(InvalidOutput, match="reasoning model"):
         run(_chat_with(empty).chat("s", [{"role": "user", "content": "q"}], 50))
+
+
+def test_ask_is_pro_unless_free_accounts_get_questions(env, monkeypatch):
+    d1, chat = env
+    _at(d1, 3, 1)
+    d1.db.execute("UPDATE users SET plan = 'free' WHERE id = 'u1'")
+    d1.db.commit()
+    with pytest.raises(HTTPException) as e:
+        _ask("Where did Mara hide the letter?")
+    assert e.value.status_code == 402 and not chat.calls
+    status = run(ai_api.ai_status(caller=AuthenticatedUser(id="u1", username="reader")))
+    assert status["plan"] == "free" and status["ask_daily_limit"] == 0
+    monkeypatch.setattr(settings, "AI_FREE_ASK_DAILY_LIMIT", 1, raising=False)
+    assert _ask("Where did Mara hide the letter?")["source"] == "model"
+    with pytest.raises(HTTPException) as e:
+        _ask("Who rang the bell in the city?")
+    assert e.value.status_code == 429
+    d1.db.execute("UPDATE users SET plan = 'pro' WHERE id = 'u1'")
+    d1.db.commit()
+    assert _ask("Who rang the bell in the city?")["source"] == "model"
+    status = run(ai_api.ai_status(caller=AuthenticatedUser(id="u1", username="reader")))
+    assert status == {"features": ["ask", "recap"], "plan": "pro", "ask_daily_limit": 10}
 
 
 def test_hosted_chat_api_gets_its_key_and_embeddings_can_live_elsewhere(monkeypatch):

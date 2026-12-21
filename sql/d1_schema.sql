@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS users (
     google_sub    TEXT,                         -- Google's stable per-user id; NULL for password accounts
     email         TEXT,
     auth_provider TEXT NOT NULL DEFAULT 'password',   -- 'password' | 'google'
+    plan          TEXT NOT NULL DEFAULT 'free',       -- 'free' | 'pro' (sql/add_pro_plan.sql)
     created_at    TEXT DEFAULT (datetime('now')),
     updated_at    TEXT DEFAULT (datetime('now'))
 );

@@ -22,10 +22,19 @@ router = APIRouter()
 RECAP_CHAPTERS = 3
 
 
+def _ask_limit(plan: str) -> int:
+    return settings.AI_ASK_DAILY_LIMIT if plan == "pro" else settings.AI_FREE_ASK_DAILY_LIMIT
+
+
 @router.get("/ai/status")
 async def ai_status(caller: AuthenticatedUser = Depends(get_current_user)):
-    """Which AI features the server has switched on, so the app can hide the rest."""
-    return {"features": sorted(ai_config.enabled_features())}
+    """Which AI features the server has switched on, so the app can hide the
+    rest, and the caller's plan with its daily question allowance."""
+    rows = await get_d1_client().query("SELECT plan FROM users WHERE username = ?",
+                                       [caller.username])
+    plan = (rows[0].get("plan") if rows else None) or "free"
+    return {"features": sorted(ai_config.enabled_features()), "plan": plan,
+            "ask_daily_limit": _ask_limit(plan)}
 
 
 @router.get("/ai/analysis")
@@ -206,12 +215,15 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
     d1 = get_d1_client()
     novel_id = await resolve_novel_id(d1, request.novel, username=caller.username)
     rows = await d1.query(
-        "SELECT u.id AS user_id, up.chapter_number, up.paragraph_index FROM users u "
+        "SELECT u.id AS user_id, u.plan, up.chapter_number, up.paragraph_index FROM users u "
         "JOIN user_progress up ON up.user_id = u.id WHERE u.username = ? AND up.novel_id = ?",
         [caller.username, novel_id],
     )
     if not rows:
         raise HTTPException(status_code=409, detail="Start listening first, then ask.")
+    limit = _ask_limit(rows[0].get("plan") or "free")
+    if limit <= 0:
+        raise HTTPException(status_code=402, detail="Asking about the story is part of Pro.")
     pos = ask_service.Position(int(rows[0]["chapter_number"]),
                                int(rows[0].get("paragraph_index") or 0))
     try:
@@ -219,7 +231,7 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
             ai_db=get_ai_db(), d1=d1, chat=get_chat_provider(), novel_id=novel_id,
             user_id=rows[0]["user_id"], pos=pos, question=request.question.strip(),
             history=[t.model_dump() for t in request.history],
-            read_paragraphs=_read_paragraphs, daily_limit=settings.AI_ASK_DAILY_LIMIT,
+            read_paragraphs=_read_paragraphs, daily_limit=limit,
             embed=get_embed_provider(), spoilers=request.spoilers,
         )
     except ask_service.QuotaExceeded:
