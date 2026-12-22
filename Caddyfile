@@ -1,4 +1,9 @@
 {$DOMAIN} {
+	# Stops oversized uploads here, before the API stores them. Above the API's
+	# own MAX_EPUB_MB so that its clearer message is the one people see.
+	request_body {
+		max_size 80MB
+	}
 	reverse_proxy api:8080 {
 		# Flush immediately so streamed TTS audio isn't held in a buffer.
 		flush_interval -1

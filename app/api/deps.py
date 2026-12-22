@@ -12,6 +12,7 @@ import structlog
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.core.settings import settings
 from app.core.tokens import TokenError, decode_access_token
 
 logger = structlog.get_logger()
@@ -59,6 +60,20 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail=_NOT_AUTHENTICATED)
 
     return AuthenticatedUser(id=claims.user_id, username=claims.username)
+
+
+def is_admin(caller: AuthenticatedUser) -> bool:
+    names = {u.strip().lower() for u in settings.ADMIN_USERS.split(",") if u.strip()}
+    return caller.username.lower() in names
+
+
+async def require_admin(
+    caller: AuthenticatedUser = Depends(get_current_user),
+) -> AuthenticatedUser:
+    """The caller, if listed in ADMIN_USERS; otherwise 403."""
+    if not is_admin(caller):
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return caller
 
 
 async def get_optional_user(
