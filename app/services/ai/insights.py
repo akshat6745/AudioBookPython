@@ -637,6 +637,8 @@ def name_in_text(name: str, words: set[str]) -> str:
             kept.append(tok)
     out = " ".join(kept).strip(" ,;:-")
     out = re.sub(r"(?:\s+(?:the|a|an|of|in|on|at|with|and|to|from|who))+$", "", out)
+    if re.match(r"(?:(?:the|a|an)\s+)?(?:of|in|on|at|with|from)\s", out):
+        return ""   # "a supporter of Hill" without "supporter" would name Hill
     return out if _name_words(out) else ""
 
 
@@ -756,6 +758,29 @@ def _contains_name(label: str, name: str) -> bool:
     return bool(nw) and nw <= _name_words(label)
 
 
+_DESCRIBED = re.compile(r"(?:[Tt]he |[Aa]n? |[Mm]y |[Hh]is |[Hh]er |[A-Z][\w’'-]*[’']s? )?"
+                        r"[a-z][\w’'-]*(?:[ ,]+[a-z][\w’'-]*)*$")
+_TITLE_ONLY = {"professor", "doctor", "commander", "colonel", "major", "general", "lieutenant",
+               "sergeant", "judge", "inspector", "count", "countess", "baron", "duke", "duchess",
+               "madame", "monsieur", "reverend", "majesty", "highness", "excellency", "grandfather",
+               "grandmother", "brother", "sister", "your", "his", "her", "narrator"}
+
+
+def proper_name(name: str, aliases: list[str]) -> str:
+    """The real name among the aliases of a character first met under a
+    description ("the submarine commander" -> "Captain Nemo"). '' when the
+    name is a real one already or no alias is one."""
+    if not _DESCRIBED.match(name):
+        return ""
+    for a in aliases:
+        toks = a.split()
+        if (toks and all(t[0].isupper() or t in ("de", "la", "of", "von", "van", "du") for t in toks)
+                and toks[0] not in ("The", "A", "An") and _name_words(a) - _TITLE_ONLY
+                and not _name_words(a) & _name_words(name)):
+            return a
+    return ""
+
+
 def merge_characters(groups: list[list[dict]]) -> list[dict]:
     """Merge character lists (parts of a chapter, or chapters), keyed by name.
 
@@ -769,6 +794,9 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
     - Two names listed as separate characters in one group never merge.
     - An alias equal to or containing another character's name is dropped, so
       is one that two characters both claim; at most MAX_ALIASES remain.
+    - A character first met under a description takes their real name once an
+      entry gives it; the description stays as an alias. A man and a woman both
+      called "the stranger" stay two people.
     """
     distinct: set[frozenset] = set()
     for group in groups:
@@ -797,8 +825,10 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
                          if a.lower() in by_name and not separate(by_name[a.lower()], key)}
                 if len(found) == 1:
                     hit = next(iter(found.values()))
-            if hit is not None and separate(hit, key):
-                hit = None
+            if hit is not None and (separate(hit, key) or (
+                    key != hit["name"].lower() and _DESCRIBED.match(hit["name"])
+                    and {hit.get("gender"), c.get("gender")} == {"male", "female"})):
+                hit = None     # "the stranger" of one chapter is not the next one's
             if hit is None:
                 hit = {**c, "name": name, "aliases": [], "facts": [],
                        "_names": {key}, "_raw": []}
@@ -840,6 +870,10 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
             if not _name_words(a):   # "Mother", "the boy": a label, not a name
                 continue
             keep.append(a)
+        real = proper_name(hit["name"], keep)
+        if real:
+            keep = [hit["name"]] + [a for a in keep if a != real]
+            hit["name"] = real
         hit["aliases"] = keep[:MAX_ALIASES]
         del hit["_raw"]
     return merged

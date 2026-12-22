@@ -63,6 +63,7 @@ class Lean:
     pack: bool = True
     threads: bool = False    # measured: no gain, and worse speakers on Way of Kings (opt in)
     prev_summary: bool = False
+    rules: bool = True       # summary mistakes to avoid, and who each known character is
     events: bool = True      # list the chapter's events before writing its summary
     reask: bool = True       # ask once more for spoken lines the reply skipped
 
@@ -189,17 +190,20 @@ def shown_aliases(c: dict, words: set[str] | None, grounded) -> list[str]:
     return al[:MAX_ALIASES_SHOWN]
 
 
-def cast_line(cast: list[dict], words: set[str] | None = None, named=None, alias_ok=None) -> str:
+def cast_line(cast: list[dict], words: set[str] | None = None, named=None, alias_ok=None,
+              roles: bool = False) -> str:
     """The known-cast line of the lean story prompt: the characters this text
     names, each with up to 8 aliases (production: the first 60 known, 3
-    aliases each)."""
+    aliases each). With `roles`, who each one is, in a few words, so a new
+    person who shares a surname or a job isn't taken for a known one."""
     shown = named_in_text(cast, words, named)
     if not shown:
         return "Known cast: (none yet)" if not cast else "Known cast: (none named in this text)"
     out = []
     for c in shown:
         al = shown_aliases(c, words, alias_ok)
-        out.append(f"{c['name']}" + (f" (also {', '.join(al)})" if al else ""))
+        role = " ".join(str(c.get("role") or "").split()[:8]).rstrip(",;") if roles else ""
+        out.append(f"{c['name']}" + (f" [{role}]" if role else "") + (f" (also {', '.join(al)})" if al else ""))
     return "Known cast: " + "; ".join(out)
 
 
@@ -380,6 +384,22 @@ def system_prompt(ins, lean: Lean) -> str:
             "words (never above 75): the biggest event and the ending must be in it, said plainly "
             "(\"Carter drowns\", not \"the boat comes back empty\"). Call the narrator by name when "
             "the book gives it.")
+    if lean.rules:
+        parts.append(
+            "SUMMARY RULES, from mistakes found in earlier summaries:\n"
+            "- Done or not done: what a character only plans, offers, promises, fears, guesses or "
+            "is told is written that way (\"plans to\", \"believes\", \"offers\"), never as a fact.\n"
+            "- Right person: check who really did or said each thing, and who was there. If "
+            "the text only says \"a man\" or \"another\", so does the summary.\n"
+            "- What drives the story on must be in it: a threat and when it falls due, a plan, a "
+            "secret told, who is after whom and why, who died and by whose hand. Drop scenery, "
+            "small talk and routine to make room.\n"
+            "- No cause, motive, place, number or time that the text does not state.\n"
+            "- Text order: nothing told before what led to it.\n"
+            "- The known cast shows in [ ] who each person was so far. Someone here who only shares "
+            "a surname, title or job with one of them is a new person: use just the name this text "
+            "gives (\"the engineer Hill\", not the known \"John Hill [gardener]\").\n"
+            "- Each sentence makes sense to someone who has only heard the sentences before it.")
     if lean.threads:
         parts.append(
             "- thread: the storyline this chapter continues: the id of a listed storyline, or "
@@ -416,6 +436,9 @@ def system_prompt(ins, lean: Lean) -> str:
                  "it that opens with someone's quoted words (“‘Come in,’ said he.) is spoken by "
                  "the person quoted. Answer for each of these paragraphs: never skip one because "
                  "its speaker is the same as before.")
+    if lean.rules:
+        parts[-1] += (" When the chapter names a person only after they have spoken, their "
+                      "earlier lines get that name too, not 'the sailor' or 'the captain'.")
     if lean.prompt_json:
         parts.append(story_format(lean))
         parts.append(speaker_format(lean))
@@ -553,7 +576,7 @@ class LeanRun:
         I = self.ins
         first = unit.chs[0]["chapter"]
         unit_words = I.text_words([p for c in unit.chs for p in c["paragraphs"]])
-        head = [cast_line(cast, unit_words, I.grounded, I.alias_grounded)]
+        head = [cast_line(cast, unit_words, I.grounded, I.alias_grounded, self.lean.rules)]
         shown_ids: set = set()
         if self.lean.threads:
             threads, fresh = fold_threads(self.records, self.order, first)

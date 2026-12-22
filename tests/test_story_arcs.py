@@ -691,3 +691,34 @@ def test_a_chapter_that_failed_for_good_does_not_block_its_block():
     assert (1, 1, 10) in _nodes(d1)
     block = d1.rows("SELECT summary FROM story_nodes WHERE level = 1")[0]["summary"]
     assert "Chapter 9" not in block
+
+
+def test_a_described_speaker_never_turns_into_the_person_described():
+    words = {"hurrah", "camerfield", "crowd"}
+    assert insights.name_in_text("a supporter of Camerfield", words) == ""
+    assert insights.name_in_text("Mr. Camerfield", words) == "Mr. Camerfield"
+
+
+def test_a_described_character_takes_the_real_name_once_it_is_given():
+    early = [{"name": "the submarine commander", "aliases": ["the Unknown"], "facts": []}]
+    now = [{"name": "Captain Nemo", "aliases": ["the submarine commander", "Nemo"], "facts": []}]
+    (c,) = insights.merge_characters([early, now])
+    assert c["name"] == "Captain Nemo" and "the submarine commander" in c["aliases"]
+    (c,) = insights.merge_characters([[{"name": "the blind beggar", "aliases": ["Pew"], "facts": []}]])
+    assert c["name"] == "Pew"
+    assert insights.canonical_speaker("the blind beggar", [c]) == "Pew"
+
+
+def test_a_title_or_a_name_already_there_is_not_a_better_name():
+    assert insights.proper_name("the old man", ["Professor", "the stranger"]) == ""
+    assert insights.proper_name("the engineer Forster", ["Forster"]) == ""
+    assert insights.proper_name("The Time Traveller", ["Filby"]) == ""
+    assert insights.proper_name("the magistrate", ["Genevan magistrate"]) == ""
+
+
+def test_a_man_and_a_woman_under_the_same_description_stay_apart():
+    victor = {"name": "the stranger", "aliases": [], "gender": "male", "role": "rescued traveller"}
+    safie = {"name": "Safie", "aliases": ["the stranger"], "gender": "female", "role": "Felix's beloved"}
+    out = insights.merge_characters([[victor], [safie]])
+    assert [(c["name"], c["role"]) for c in out] == [
+        ("the stranger", "rescued traveller"), ("Safie", "Felix's beloved")]

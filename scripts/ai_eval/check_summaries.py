@@ -131,7 +131,7 @@ async def check(rt, chapters: list[dict], effort: str, report_only: bool = False
 CLAIMS = """You fact-check a summary of one novel chapter against the chapter's text (numbered paragraphs). Work only from the text, never from what you know of the book. The summary was written by a careless assistant.
 
 Step 1, "events": before looking at the summary again, list the 4 to 8 events that matter most, in text order, each [paragraph, "who did what"]. Read the last fifth of the chapter with special care: the last event is how the chapter ends.
-Step 2, "claims": split the summary into its separate statements (who did what to whom, where, when, why, in what order). For each one find the paragraph that settles it and copy 4 to 12 consecutive words from it exactly. Verdict: "ok", "wrong" (the text says otherwise, or does not say it), or "order" (told out of sequence so that cause or time changes). Test the small words: who acted, who was only told, supposed or planned, before or after, inside or outside, one or several.
+Step 2, "claims": split the summary into its separate statements (who did what to whom, where, when, why, in what order). For each one find the paragraph that settles it and copy 4 to 12 consecutive words from it exactly. Verdict: "ok", "wrong" (the text says otherwise, or does not say it), or "order" (told out of sequence so that cause or time changes). Test the small words: who acted, who was only told, supposed or planned, before or after, inside or outside, one or several. A name, first name, title or job the book gave a character in another chapter is not an error.
 Step 3, "missing": from your events, those a listener must know that the summary leaves out or hides in vague words: the biggest event, a death, a reveal, or what happens at the end. Leave out minor scenes. Usually this is empty.
 
 Reply with JSON only: {"events": [[12, "..."]], "claims": [["<statement>", <paragraph>, "<exact words>", "ok"]], "missing": [["<event>", <paragraph>]]}"""
@@ -207,7 +207,7 @@ async def edit(rt, c: dict, events: list, found: list[dict], effort: str) -> tup
         keep = [{**found[v[0] - 1], "verdict": str(v[2]) if len(v) > 2 else ""}
                 for v in o["verdicts"] if v[1] == "fix" and 1 <= v[0] <= len(found)]
         new = dict(enumerate(sents, 1))
-        for n, text in o["edits"]:
+        for n, text in o.get("edits") or []:
             if n not in new:
                 raise ValueError(f"no sentence {n}")
             new[n] = str(text).strip()
