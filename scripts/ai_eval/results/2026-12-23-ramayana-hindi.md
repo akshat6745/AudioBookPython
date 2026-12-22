@@ -63,6 +63,11 @@ plainly confirm:
   journey (402, 33 paragraphs had gone to whoever he was quoting).
 - Checker changed 41 summaries, 3 taken back: 294 and 297 had Vali dead before he dies in 299; 316 began with an old event.
 
+## Chapters 413-476 (Yuddhakanda, first half), 23 December
+
+All summaries read, none taken back. 2 paragraphs put right by hand (446, Sarma retelling the ministers' advice). One line of
+narration with a stray opening mark (433, paragraph 19) rightly has no speaker.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
