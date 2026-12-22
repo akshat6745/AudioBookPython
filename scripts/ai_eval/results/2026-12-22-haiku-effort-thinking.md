@@ -153,3 +153,27 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
 - Summaries: 7 of 10 passed at first, 3 repaired. One repair (chapter 37) was itself wrong, the first text was put back by hand; chapter 33 has a new summary since its rerun, repaired once.
 - Cost per 100k words: $0.19 + $0.07 + $0.40 + $0.17 = $0.82, more than before because the edit needed two calls; chapter 33's rerun not counted.
 - Tried, on chapters 18-27: (a) thinking off for Haiku, five settings and a prompt line: it goes on thinking, no saving; (b) "write the JSON straight away" for Sonnet: 7% off the edit, repairs unchanged at 2 of 10, kept; (c) excerpts cut from 70 to 42 words: 17% off the edit, but 4 of 10 summaries needed repair and the check cost more, dropped. One run each for (c) and the check of (b).
+
+## A Tale of Two Cities, chapters 38-48, and the character list on Pride and Prejudice
+
+- **Tale 38-48** (599 spoken lines, all read by hand): 13 lines of Defarge and two of The Vengeance had
+  been given to Madame Defarge. The first read calls her "Citizeness Defarge", and `pair_names` joined the
+  second read's "Defarge" to that, which hid the disagreement. Names with a man's and a woman's title are
+  no longer paired, nor are two names the first read lists as two people. Two repairs by the checker
+  reworded by hand. All 48 chapters are in `local/ai.sqlite`.
+- **Character list** (`--people`, Pride and Prejudice 8-17, 264 lines, one run each way):
+
+  | | with list | without |
+  |---|---|---|
+  | lines Sonnet was asked about | 13 | 31 |
+  | Sonnet step | $0.071 | $0.095 |
+  | whole chain | $0.151 | $0.202 |
+  | wrong or blank lines | 3 | 2 |
+
+  Names were steady with the list ("Mr. Bingley", not "Charles Bingley"). Part of the cost gap is chance:
+  the first Haiku reads differ between the runs. In the list run the wrong lines were ones both Haiku
+  reads agreed on (9/42, 10/29, 14/18), so nobody asked.
+- **Asking about more agreed lines**: every untagged line in a scene of three or more people is 98 of 264
+  lines, too many. Only lines given to the same person twice running, with nothing saying so: 6 lines in
+  both books, all 6 needed changing or were a letter. That rule is in (`twice_running`).
+- Captions ("The Apothecary came") now have no speaker, and a letter read aloud belongs to its writer.
