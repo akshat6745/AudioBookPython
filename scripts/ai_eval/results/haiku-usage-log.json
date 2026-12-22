@@ -69,6 +69,69 @@
    "note": "70 chapters, 249k words",
    "usage_week_before_pct": 23,
    "usage_week_after_pct": 25
+  },
+  "sherlock-ab-3-8": {
+   "title": "Sherlock 3-8: Haiku lean vs saved Gemini",
+   "usage_5h_before_pct": 11,
+   "usage_5h_after_pct": 12,
+   "note": "",
+   "usage_week_before_pct": 36,
+   "usage_week_after_pct": 36
+  },
+  "speaker-fix-v2": {
+   "title": "Speaker fixes: Sherlock 5,13,16 + new MC 46, TTC 42",
+   "usage_5h_before_pct": 21,
+   "usage_5h_after_pct": 21,
+   "note": "",
+   "usage_week_before_pct": 37,
+   "usage_week_after_pct": 37
+  },
+  "sonnet-ch13": {
+   "title": "Sonnet 5.6 medium, Sherlock 13",
+   "usage_5h_before_pct": 25,
+   "usage_5h_after_pct": 25,
+   "note": "",
+   "usage_week_before_pct": 38,
+   "usage_week_after_pct": 38
+  },
+  "effort-matrix": {
+   "title": "Haiku 5.5 effort x thinking, Dorian Gray 3-4",
+   "usage_5h_before_pct": 31,
+   "usage_5h_after_pct": 31,
+   "note": "",
+   "usage_week_before_pct": 38,
+   "usage_week_after_pct": 38
+  },
+  "effort-novels": {
+   "title": "effort-novels",
+   "usage_5h_before_pct": null,
+   "usage_5h_after_pct": 41,
+   "note": "",
+   "usage_week_after_pct": 40
+  },
+  "sonnet-check": {
+   "title": "sonnet-check",
+   "usage_5h_before_pct": 47,
+   "usage_5h_after_pct": 65,
+   "note": "",
+   "usage_week_before_pct": 41,
+   "usage_week_after_pct": 43
+  },
+  "haiku-only": {
+   "title": "haiku-only",
+   "usage_5h_before_pct": 87,
+   "usage_5h_after_pct": 95,
+   "note": "",
+   "usage_week_before_pct": 46,
+   "usage_week_after_pct": 47
+  },
+  "eighty-days": {
+   "title": "eighty-days",
+   "usage_5h_before_pct": 0,
+   "usage_5h_after_pct": 6,
+   "note": "",
+   "usage_week_before_pct": 47,
+   "usage_week_after_pct": 48
   }
  }
 }

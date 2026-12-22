@@ -39,3 +39,33 @@ A pass means Sonnet found nothing, not that nothing is wrong. "Fixed" rewrites w
 
 Speakers: a character met earlier with three or more lines in a chapter is now kept even when the chapter only says "the captain" or
 "my mother". Replaying saved replies of six books changed 55 labels, in two of them (Time Machine, Treasure Island); four were unchanged.
+
+## Haiku only: checker, prompt rules, names (later the same day)
+Supersedes "Use" above. Now: `haiku_cli_eval.py --lean --think` at low effort (rules are on by default), then
+`check_summaries.py RESULTS CHAPTERS OUT`, which uses Haiku at medium effort. No Sonnet.
+
+Checker: one call tests each statement of the summary against an exact quote; a second judges the objections and rewrites only the faulty
+sentences; the rewrite is checked again. On 20 known errors it caught 17 (19 after one wording fix, only the 3 misses rerun), at
+$0.15-0.28 per 100k words against about $1.30 for Sonnet. It still "fixes" some correct sentences, and 2 of its 19 Huckleberry Finn
+repairs were wrong, so repairs need a read.
+
+| Book (chapters checked) | Version | Needed repair | Blank speaker lines | List cost /100k words, checks included |
+|---|---|---|---|---|
+| Eighty Days 15-38 (24) | no rules, medium | 10 | 0/542 | $0.66 |
+| | rules, medium | 5 | 5/542 | $0.64 |
+| | rules + last 3 summaries, medium | 10 | 0/542 | $0.62 |
+| | rules + last 3 summaries, low | 7 | 0/542 | $0.47 |
+| Twenty Thousand Leagues 1-25 (22) | no rules, medium | 8 | 4/567 | $0.54 |
+| | rules, medium | 11 | 1/567 | $0.62 |
+| | rules, low | 10 | 0/567 | $0.52 |
+| Twenty Thousand Leagues 26-50 (24) | rules, low | 4 | 14/699 | $0.38 |
+| Huckleberry Finn 1-48 (43) | no rules, low | 20 | 32/1324 | $0.51 |
+| | rules, low | 19 | 52/1324 | $0.49 |
+
+- The rules do not reliably reduce repairs (the first book suggested they halve them; the next two did not). They do help speakers: on
+  the 107 Huckleberry Finn lines the text itself tags ("says the king", "I says"), 103 right and 1 wrong with rules, 99 right and 8 wrong
+  without. The version without rules gave Huck's side of two long talks (ch 31-32) to the king.
+- Earlier summaries as context did not help and were dropped. Low effort was no worse than medium in these small samples.
+- Names, fixed in code: someone first met under a description takes the real name once the chapter uses it at least as often (Captain
+  Nemo; Huckleberry Finn's duke stays "the duke"); a man and a woman both called "the stranger" no longer merge (Victor and Safie);
+  "the narrator" as a speaker becomes the known narrator. The blank counts above are from before these fixes, which cover most of them.
