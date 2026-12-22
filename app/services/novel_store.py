@@ -5,8 +5,10 @@ Shared by the /upload-epub endpoint and scripts/upload_public_domain_novels.py
 """
 
 import asyncio
+import hashlib
 import json
 import re
+import unicodedata
 from typing import Optional
 
 import structlog
@@ -22,7 +24,15 @@ def generate_slug(title: str) -> str:
     slug = title.lower()
     slug = re.sub(r'[^a-z0-9]+', '-', slug)
     slug = slug.strip('-')
-    return slug[:200] if len(slug) > 200 else slug
+    slug = slug[:200] if len(slug) > 200 else slug
+    letters = sum(ch.isalnum() for ch in title)
+    if letters > 2 * sum(ch.isalnum() and ch.isascii() for ch in title) or not slug:
+        # Mostly another script (Hindi, say): what is left above is empty or
+        # just a volume number, the same for every such book.
+        name = unicodedata.normalize("NFC", title).strip().lower()
+        digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:12]
+        slug = f"{slug or 'book'}-{digest}"
+    return slug
 
 
 def calculate_word_count(content: list) -> int:
@@ -56,6 +66,35 @@ def delete_cover_thumbs(novel_slug: str) -> None:
         logger.warning("Failed to delete cover thumbnails", slug=novel_slug, error=str(exc))
 
 
+async def _is_complete(d1, row: dict) -> bool:
+    """Whether every chapter of a stored novel made it into D1."""
+    total = row.get("total_chapters") or 0
+    if total <= 0:
+        return False
+    stored = await d1.query("SELECT COUNT(*) AS n FROM chapters WHERE novel_id = ?", [row["id"]])
+    return stored[0]["n"] >= total
+
+
+async def _discard(d1, slug: str, r2_keys: list) -> None:
+    """Best-effort: remove a half-stored novel after a failure."""
+    for sql in ("DELETE FROM chapters WHERE novel_id = ?", "DELETE FROM novels WHERE id = ?"):
+        try:
+            await d1.execute(sql, [slug])
+        except Exception as exc:
+            logger.warning("Half-stored novel not removed", slug=slug, error=str(exc))
+            return   # still marked unfinished: the next upload takes it over
+
+    def delete_files():
+        try:
+            for i in range(0, len(r2_keys), 1000):   # R2's limit per call
+                batch = [{"Key": key} for key in r2_keys[i:i + 1000]]
+                _r2_client().delete_objects(Bucket=_r2_bucket(), Delete={"Objects": batch})
+        except Exception as exc:
+            logger.warning("Files of a half-stored novel not removed", slug=slug, error=str(exc))
+
+    await asyncio.to_thread(delete_files)
+
+
 async def store_novel(
     novel,
     chapters: list,
@@ -66,6 +105,11 @@ async def store_novel(
 ) -> Optional[str]:
     """Store a parsed novel and return its slug, or None if it already exists.
 
+    All or nothing: the novel counts as having 0 chapters (so no library shows
+    it) until every chapter is stored, and is removed again if one fails. An
+    earlier upload that was cut off is completed under its own slug, which
+    keeps the reader's place in it.
+
     `user_id` is None for unowned novels (e.g. the public-domain catalogue);
     `is_public` makes the novel visible in every user's library.
     """
@@ -75,43 +119,54 @@ async def store_novel(
     # ── Check if novel already exists in D1 ───────────────────────────────
     if user_id is None:
         existing = await d1.query(
-            "SELECT id, total_chapters FROM novels WHERE id = ?", [slug]
+            "SELECT id, total_chapters, user_id FROM novels WHERE id = ?", [slug]
         )
-        if existing and existing[0].get("total_chapters", 0) > 0:
-            return None
+        if existing and existing[0].get("user_id") is not None:
+            if (existing[0].get("total_chapters") or 0) > 0:
+                return None
+            existing = []   # someone's own upload: never written to from here
     else:
         # User upload: only short-circuit if THIS user already uploaded a
         # non-empty novel with this title (or already owns the base slug).
         # If another user or the public catalog owns `slug`, the collision
         # loop below assigns a distinct slug (e.g. `dune-1`) for this user.
-        existing_owned = await d1.query(
+        existing = await d1.query(
             "SELECT id, total_chapters FROM novels "
             "WHERE user_id = ? AND (id = ? OR LOWER(title) = LOWER(?))",
             [user_id, slug, novel.title],
         )
-        if any(r.get("total_chapters", 0) > 0 for r in existing_owned):
+    unfinished = None
+    for row in existing:
+        if not row["id"]:
+            continue   # stored before titles in other scripts got an id: unusable
+        if await _is_complete(d1, row):
             return None
+        unfinished = unfinished or row["id"]
 
-    # Make slug unique if collision
-    base_slug = slug
-    counter = 1
-    while True:
-        check = await d1.query("SELECT id FROM novels WHERE id = ?", [slug])
-        if not check:
-            break
-        slug = f"{base_slug}-{counter}"
-        counter += 1
+    if unfinished:
+        slug = unfinished
+        logger.info("Completing an unfinished upload", slug=slug)
+    else:
+        # Make slug unique if collision
+        base_slug = slug
+        counter = 1
+        while True:
+            check = await d1.query("SELECT id FROM novels WHERE id = ?", [slug])
+            if not check:
+                break
+            slug = f"{base_slug}-{counter}"
+            counter += 1
 
-    # ── Insert novel into D1 ──────────────────────────────────────────────
-    await d1.execute(
-        """
-        INSERT OR REPLACE INTO novels
-            (id, title, author, language, total_chapters, user_id, is_public, created_at, updated_at)
-        VALUES (?, ?, ?, 'en', ?, ?, ?, datetime('now'), datetime('now'))
-        """,
-        [slug, novel.title, novel.author or "Unknown", len(chapters), user_id, int(is_public)],
-    )
-    logger.info("Inserted novel into D1", slug=slug, chapters=len(chapters))
+        # ── Insert novel into D1, unfinished (0 chapters) for now ─────────
+        await d1.execute(
+            """
+            INSERT INTO novels
+                (id, title, author, language, total_chapters, user_id, is_public, created_at, updated_at)
+            VALUES (?, ?, ?, 'en', ?, ?, ?, datetime('now'), datetime('now'))
+            """,
+            [slug, novel.title, novel.author or "Unknown", 0, user_id, int(is_public)],
+        )
+        logger.info("Inserted novel into D1", slug=slug, chapters=len(chapters))
 
     # ── Upload each chapter: text → R2, metadata → D1 ────────────────────
     # Bound concurrency: R2 uploads are sync (boto3) and run in the executor
@@ -119,6 +174,7 @@ async def store_novel(
     # either pool while still giving a large speedup over serial.
     chapter_sem = asyncio.Semaphore(20)
     loop = asyncio.get_running_loop()
+    r2_keys = []
 
     async def upload_chapter(chapter):
         chap_num     = chapter["chapterNumber"]
@@ -132,6 +188,7 @@ async def store_novel(
             r2_key = await loop.run_in_executor(
                 None, upload_chapter_text_to_r2, slug, chap_num, text
             )
+            r2_keys.append(r2_key)
             await d1.execute(
                 """
                 INSERT OR REPLACE INTO chapters
@@ -142,7 +199,20 @@ async def store_novel(
                 [f"{slug}_ch_{chap_num}", slug, chap_num, chap_title, r2_key, word_count, italic],
             )
 
-    await asyncio.gather(*(upload_chapter(c) for c in chapters))
+    uploads = [asyncio.ensure_future(upload_chapter(c)) for c in chapters]
+    try:
+        await asyncio.gather(*uploads)
+        await d1.execute(
+            "UPDATE novels SET total_chapters = ? WHERE id = ?", [len(chapters), slug]
+        )
+    except BaseException:
+        # Let the others stop first, or they would write after the clean-up.
+        for task in uploads:
+            task.cancel()
+        await asyncio.gather(*uploads, return_exceptions=True)
+        if not unfinished:
+            await asyncio.shield(_discard(d1, slug, r2_keys))
+        raise
 
     logger.info("Uploaded chapters to R2 + D1", slug=slug, count=len(chapters))
 

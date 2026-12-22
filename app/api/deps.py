@@ -62,12 +62,21 @@ async def get_current_user(
     return AuthenticatedUser(id=claims.user_id, username=claims.username)
 
 
+def is_named_in(username: str, setting: str) -> bool:
+    """Whether a comma-separated setting lists exactly this username.
+
+    Capitals count: sign-up only treats ASCII capitals as the same name, so
+    folding case here would let a look-alike letter (the Kelvin sign for "k")
+    pass for a listed user.
+    """
+    return username in {u.strip() for u in setting.split(",") if u.strip()}
+
+
 async def require_admin(
     caller: AuthenticatedUser = Depends(get_current_user),
 ) -> AuthenticatedUser:
     """The caller, if listed in ADMIN_USERS; otherwise 403."""
-    admins = {u.strip().lower() for u in settings.ADMIN_USERS.split(",") if u.strip()}
-    if caller.username.lower() not in admins:
+    if not is_named_in(caller.username, settings.ADMIN_USERS):
         raise HTTPException(status_code=403, detail="Not allowed")
     return caller
 

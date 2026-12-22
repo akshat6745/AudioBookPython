@@ -51,6 +51,10 @@ class InMemoryRateLimiter:
 
             timestamps.append(now)
 
+    def forget(self, *, scope: str, subject: str) -> None:
+        """Drop a subject's count, e.g. once the right password was given."""
+        self._requests.pop((scope, subject), None)
+
     def clear(self) -> None:
         """Clear state for tests and process-local maintenance."""
         self._requests.clear()

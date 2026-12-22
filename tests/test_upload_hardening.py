@@ -1,0 +1,223 @@
+"""Uploads that fail, repeat or take long, sign-in limits, and account deletion
+(a real SQLite database and file storage; no network)."""
+
+import asyncio
+import io
+import time
+import types
+import zipfile
+
+import pytest
+from fastapi import HTTPException, UploadFile
+
+from app.api import epub, novels, user
+from app.api.deps import AuthenticatedUser
+from app.core import rate_limit
+from app.core.local_d1 import LocalD1Client
+from app.core.settings import settings
+from app.models.schemas import UserLoginRequest
+from app.services import epub_process, novel_store
+from app.services.novel_store import generate_slug
+
+ME = AuthenticatedUser(id="u1", username="reader")
+
+
+class Storage:
+    def __init__(self):
+        self.files, self.fail_on = {}, None
+
+    def put_object(self, Bucket, Key, Body, **_):
+        self.files[Key] = Body
+
+    def delete_object(self, Bucket, Key):
+        self.files.pop(Key, None)
+
+    def delete_objects(self, Bucket, Delete):
+        for o in Delete["Objects"]:
+            self.files.pop(o["Key"], None)
+
+
+@pytest.fixture
+def env(monkeypatch):
+    d1, r2 = LocalD1Client(":memory:"), Storage()
+    d1.db.execute("INSERT INTO users (id, username, password) VALUES ('u1', 'reader', 'x')")
+    d1.db.execute("INSERT INTO users (id, username, password) VALUES ('u2', 'other', 'x')")
+    d1.db.commit()
+
+    def store_text(slug, number, text):
+        if number == r2.fail_on:
+            raise RuntimeError("storage is down")
+        r2.put_object("b", f"novels/{slug}/chapter_{number}.txt.gz", text)
+        return f"novels/{slug}/chapter_{number}.txt.gz"
+
+    for module in (epub, novels, user, novel_store):
+        monkeypatch.setattr(module, "get_d1_client", lambda: d1)
+    monkeypatch.setattr("app.core.d1_client.get_ai_db", lambda: d1)
+    for module in (novels, novel_store):
+        monkeypatch.setattr(module, "_r2_client", lambda: r2)
+        monkeypatch.setattr(module, "_r2_bucket", lambda: "b")
+    monkeypatch.setattr(novel_store, "upload_chapter_text_to_r2", store_text)
+    rate_limit.limiter.clear()
+    yield d1, r2
+    rate_limit.limiter.clear()
+
+
+def _chapters(n):
+    return [{"chapterNumber": i, "chapterTitle": f"C{i}", "content": ["Some text."]}
+            for i in range(1, n + 1)]
+
+
+async def _store(title, chapters=5, user_id="u1"):
+    return await novel_store.store_novel(
+        types.SimpleNamespace(title=title, author="A"), _chapters(chapters), None,
+        user_id=user_id, is_public=False)
+
+
+async def _library():
+    return [n.slug for n in await novels.fetch_names(caller=ME)]
+
+
+def test_a_failed_upload_leaves_nothing_and_can_be_repeated(env):
+    d1, r2 = env
+
+    async def flow():
+        r2.fail_on = 3
+        with pytest.raises(RuntimeError):
+            await _store("Dune")
+        assert d1.rows("SELECT * FROM novels") == d1.rows("SELECT * FROM chapters") == []
+        assert r2.files == {}
+        r2.fail_on = None
+        assert await _store("Dune") == "dune"
+        assert await _library() == ["dune"]
+        assert await _store("Dune") is None
+
+    asyncio.run(flow())
+
+
+def test_a_book_cut_short_is_hidden_then_completed_in_place(env):
+    d1, _ = env
+
+    async def flow():
+        await _store("Dune")
+        await _store("Emma")
+        # Emma: broken by the old code. Dune: the server stopped mid-upload.
+        d1.db.execute("DELETE FROM chapters WHERE novel_id = 'emma' AND chapter_number > 2")
+        d1.db.execute("UPDATE novels SET total_chapters = 0 WHERE id = 'dune'")
+        d1.db.execute("INSERT INTO user_progress (user_id, novel_id) VALUES ('u1', 'emma')")
+        d1.db.commit()
+        assert await _library() == ["emma"]
+        assert await _store("Emma") == "emma" and await _store("Dune") == "dune"
+        assert sorted(await _library()) == ["dune", "emma"]
+        assert d1.rows("SELECT COUNT(*) AS n FROM chapters")[0]["n"] == 10
+        assert len(d1.rows("SELECT * FROM user_progress")) == 1
+
+    asyncio.run(flow())
+
+
+def test_titles_in_other_scripts_get_their_own_ids(env):
+    assert generate_slug("Les Misérables") == "les-mis-rables"   # existing ids don't change
+    assert generate_slug("Dune") == "dune"
+    slugs = [generate_slug(t) for t in ("महाभारत", "रामायण", "महाभारत 1", "रामायण 1", "!!!")]
+    assert len(set(slugs)) == 5 and all(s.isascii() and len(s) > 8 for s in slugs)
+
+    async def flow():
+        first, second = await _store("महाभारत 1"), await _store("रामायण 1")
+        assert first and second and first != second
+        assert await _store("महाभारत 1") is None
+        assert await novels.resolve_novel_id(env[0], first, username="reader") == first
+
+    asyncio.run(flow())
+
+
+def _epub(entries):
+    """A small valid EPUB whose contents list points `entries` times into one file."""
+    body = "".join(f'<h2 id="a{i}">T{i}</h2><p>{"word " * 40}</p>' for i in range(entries))
+    points = "".join(
+        f'<navPoint id="n{i}" playOrder="{i + 1}"><navLabel><text>T{i}</text></navLabel>'
+        f'<content src="c.xhtml#a{i}"/></navPoint>' for i in range(entries))
+    files = {
+        "mimetype": "application/epub+zip",
+        "META-INF/container.xml": '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "c.opf": '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>महाभारत</dc:title><dc:creator>A</dc:creator><dc:identifier id="i">x</dc:identifier><dc:language>hi</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="ncx" href="t.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx"><itemref idref="c"/></spine></package>',
+        "t.ncx": f'<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>t</text></docTitle><navMap>{points}</navMap></ncx>',
+        "c.xhtml": f'<html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>{body}<p><i>All italic here.</i></p></body></html>',
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return out.getvalue()
+
+
+def _upload(data):
+    return epub.upload_epub(UploadFile(io.BytesIO(data), filename="b.epub", size=len(data)), ME)
+
+
+def test_reading_a_heavy_book_leaves_the_server_responsive(env, monkeypatch):
+    async def flow():
+        slowest, done = 0.0, asyncio.Event()
+
+        async def other_requests():
+            nonlocal slowest
+            while not done.is_set():
+                start = time.perf_counter()
+                await asyncio.sleep(0.01)
+                slowest = max(slowest, time.perf_counter() - start)
+
+        watcher = asyncio.create_task(other_requests())
+        result = await _upload(_epub(60))
+        done.set()
+        await watcher
+        return result, slowest
+
+    result, slowest = asyncio.run(flow())
+    assert result.chapterCount == 60 and result.slug == generate_slug("महाभारत")
+    assert slowest < 0.25
+    italic = env[0].rows("SELECT italic_paragraphs AS i FROM chapters WHERE chapter_number = 60")
+    assert italic[0]["i"] != "[]"   # survives the trip between processes
+
+    monkeypatch.setattr(settings, "EPUB_PARSE_SECONDS", 0.2)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(_upload(_epub(400)))
+    assert exc.value.status_code == 400 and "too complex" in exc.value.detail
+
+
+def test_wrong_passwords_are_limited_without_locking_the_owner_out(env, monkeypatch):
+    monkeypatch.setattr(user, "verify_password", lambda given, stored: given == "right")
+    monkeypatch.setattr(settings, "JWT_SECRET", "s" * 40)
+
+    async def attempt(password, address="1.1.1.1", route=user.user_login):
+        try:
+            await route(UserLoginRequest(username="reader", password=password), address=address)
+            return 200
+        except HTTPException as e:
+            return e.status_code
+
+    async def flow():
+        for _ in range(30):   # right ones never add up
+            assert await attempt("right") == 200
+        codes = [await attempt("wrong") for _ in range(12)]
+        assert codes == [401] * 10 + [429] * 2
+        assert await attempt("wrong", route=user.delete_account_web) == 429
+        assert await attempt("right", address="2.2.2.2") == 200
+
+    asyncio.run(flow())
+
+
+def test_deleting_an_account_deletes_its_uploads_only(env):
+    d1, r2 = env
+
+    async def flow():
+        await _store("Dune")
+        await _store("Emma")
+        await _store("Dune", user_id="u2")
+        d1.db.execute("UPDATE novels SET is_public = 1 WHERE id = 'emma'")
+        d1.db.commit()
+        await user.delete_account(caller=ME)
+
+    asyncio.run(flow())
+    assert d1.rows("SELECT id, user_id FROM novels ORDER BY id") == [
+        {"id": "dune-1", "user_id": "u2"}, {"id": "emma", "user_id": None}]
+    assert {k.split("/")[1] for k in r2.files} == {"dune-1", "emma"}
+    assert d1.rows("SELECT COUNT(*) AS n FROM chapters")[0]["n"] == 10
+    assert [u["username"] for u in d1.rows("SELECT username FROM users")] == ["other"]

@@ -9,7 +9,7 @@ import json
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from app.api.deps import AuthenticatedUser, get_current_user
+from app.api.deps import AuthenticatedUser, get_current_user, is_named_in
 from app.api.novels import resolve_novel_id
 from app.core.d1_client import get_ai_db, get_d1_client
 from app.core.settings import settings
@@ -30,7 +30,8 @@ NO_CAP = 10**9
 
 
 def _unlimited(username: str) -> bool:
-    return username.lower() in {u.strip().lower() for u in settings.AI_UNLIMITED_USERS.split(",") if u.strip()}
+    return (is_named_in(username, settings.AI_UNLIMITED_USERS)
+            or is_named_in(username, settings.ADMIN_USERS))
 
 
 def _ask_limit(plan: str, username: str = "") -> int:

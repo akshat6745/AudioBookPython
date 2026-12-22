@@ -12,7 +12,7 @@ from app.api.deps import AuthenticatedUser, get_current_user, require_admin
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
 from app.models.schemas import NovelUploadResponse, ImageInfo, NovelImagesResponse
-from app.services.epub_parser import parse_epub_content
+from app.services.epub_process import EpubTimeout, parse_epub
 from app.core.supabase_client import get_supabase_client   # still used for epub_images only
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import _r2_client, _r2_bucket
@@ -28,7 +28,6 @@ from botocore.exceptions import ClientError
 import re
 import gzip
 import base64
-import asyncio
 import structlog
 
 router = APIRouter()
@@ -98,11 +97,13 @@ async def upload_epub(
     try:
         content = await file.read()
         _check_epub(content)
-        # Parse is CPU/IO heavy and fully synchronous — keep the event loop free.
-        loop = asyncio.get_running_loop()
         try:
-            novel, chapters, images, cover_image = await loop.run_in_executor(
-                None, parse_epub_content, content
+            novel, chapters, images, cover_image = await parse_epub(content)
+        except EpubTimeout:
+            logger.error("EPUB took too long to read", bytes=len(content))
+            raise HTTPException(
+                status_code=400,
+                detail="This EPUB is too complex to read.",
             )
         except Exception as e:
             logger.error("EPUB could not be parsed", error=str(e))
@@ -110,6 +111,9 @@ async def upload_epub(
                 status_code=400,
                 detail="We couldn't read this EPUB. The file may be damaged.",
             )
+
+        if not chapters:
+            raise HTTPException(status_code=400, detail="We couldn't find any text in this EPUB.")
 
         # ── Resolve user_id from the authenticated caller ─────────────────────
         # Looked up rather than taken from the token's `sub`: this becomes a
@@ -175,7 +179,10 @@ async def upload_epub(
         raise
     except Exception as e:
         logger.error("Error processing EPUB file", error=str(e))
-        raise HTTPException(status_code=500, detail=f"Error processing EPUB file: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail="We couldn't save this book. Nothing was added, so you can try again.",
+        )
     finally:
         await file.close()
 

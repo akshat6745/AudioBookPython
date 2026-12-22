@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
 from app.api.deps import AuthenticatedUser, get_current_user
@@ -26,9 +26,9 @@ from app.core.passwords import (
     verify_legacy_plaintext,
     verify_password,
 )
-from app.core.rate_limit import rate_limit, rate_limit_by_address
+from app.core.rate_limit import client_address, limiter, rate_limit, rate_limit_by_address
 from app.core.settings import settings
-from app.api.novels import resolve_novel_id
+from app.api.novels import delete_novel_files, delete_novel_rows, resolve_novel_id
 from app.services.ai import config as ai_config, jobs as ai_jobs
 from typing import Optional
 import structlog
@@ -40,6 +40,11 @@ _register_rate_limit = rate_limit_by_address(
     "register",
     limit=settings.REGISTER_RATE_LIMIT_REQUESTS,
     window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+)
+_login_rate_limit = rate_limit_by_address(
+    "login",
+    limit=settings.LOGIN_RATE_LIMIT_REQUESTS,
+    window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
 )
 _feedback_rate_limit = rate_limit(
     "feedback",
@@ -162,8 +167,25 @@ async def _create_google_user(identity: GoogleIdentity) -> None:
 
 # ── Routes ────────────────────────────────────────────────────────────────────
 
-@router.post("/userLogin")
-async def user_login(request: UserLoginRequest):
+async def _limit_wrong_passwords(address: str, username: str) -> dict:
+    """Count this attempt against the address and username, or 429.
+
+    Returns the key to hand to `limiter.forget` once the password was right,
+    so only wrong ones add up. Per address as well as username: nobody can
+    lock someone else out of their account.
+    """
+    key = {"scope": "wrong-password", "subject": f"{address} {username.strip().lower()[:100]}"}
+    await limiter.check(
+        **key,
+        limit=settings.LOGIN_RATE_LIMIT_FAILURES,
+        window_seconds=settings.LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    return key
+
+
+@router.post("/userLogin", dependencies=[Depends(_login_rate_limit)])
+async def user_login(request: UserLoginRequest, address: str = Depends(client_address)):
+    attempt = await _limit_wrong_passwords(address, request.username)
     user = await _get_user(request.username)
     if not user:
         raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
@@ -171,6 +193,7 @@ async def user_login(request: UserLoginRequest):
     stored = user.get("password")
     # bcrypt is CPU-bound; keep it off the event loop.
     if await run_in_threadpool(verify_password, request.password, stored):
+        limiter.forget(**attempt)
         return _session_response(user)
 
     # TEMPORARY migration-window path — see app/core/passwords.py and the
@@ -183,6 +206,7 @@ async def user_login(request: UserLoginRequest):
             "Login accepted a pre-migration plaintext password",
             username=request.username,
         )
+        limiter.forget(**attempt)
         return _session_response(user)
 
     raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
@@ -619,8 +643,12 @@ async def send_feedback(
 _PROTECTED_USERNAMES = frozenset({"akshat", "demo"})
 
 
-async def _delete_user_account_rows(user: dict) -> None:
-    """Delete a user's progress and account row from D1."""
+async def _delete_user_account_rows(user: dict) -> list[tuple[list[str], str]]:
+    """Delete a user's books, progress and account row from D1.
+
+    Returns the books' stored files, for `_delete_files`. A book of theirs
+    that is public stays in everyone's library, without an owner.
+    """
     username_lower = (user.get("username") or "").strip().lower()
     if username_lower in _PROTECTED_USERNAMES:
         raise HTTPException(
@@ -630,24 +658,42 @@ async def _delete_user_account_rows(user: dict) -> None:
 
     d1 = get_d1_client()
     user_id = user["id"]
+    await d1.execute(
+        "UPDATE novels SET user_id = NULL WHERE user_id = ? AND is_public = 1", [user_id]
+    )
+    books = await d1.query("SELECT id, cover_url FROM novels WHERE user_id = ?", [user_id])
+    files = [(await delete_novel_rows(d1, book, user_id), book["id"]) for book in books]
     await d1.execute("DELETE FROM user_progress WHERE user_id = ?", [user_id])
     await d1.execute("DELETE FROM saved_passages WHERE user_id = ?", [user_id])
     await d1.execute("DELETE FROM feedback WHERE user_id = ?", [user_id])
     meta = await d1.execute("DELETE FROM users WHERE id = ?", [user_id])
     if _changed_rows(meta) == 0:
         raise HTTPException(status_code=404, detail="Account not found")
+    return files
+
+
+async def _delete_files(files: list[tuple[list[str], str]],
+                        background: Optional[BackgroundTasks]) -> None:
+    """Remove the deleted books' stored files after the reply is sent: a long
+    book has thousands, and the account is already gone."""
+    for keys, slug in files:
+        if background is None:
+            await delete_novel_files(keys, slug)
+        else:
+            background.add_task(delete_novel_files, keys, slug)
 
 
 @router.delete("/user/account")
 async def delete_account(
+    background: BackgroundTasks = None,
     caller: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Permanently delete the signed-in caller's account and reading progress."""
+    """Permanently delete the signed-in caller's account, uploads and progress."""
     user = await _get_user(caller.username)
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
-    await _delete_user_account_rows(user)
+    await _delete_files(await _delete_user_account_rows(user), background)
     logger.info("Deleted user account", username=caller.username, user_id=user["id"])
     return {
         "status": "success",
@@ -656,9 +702,14 @@ async def delete_account(
     }
 
 
-@router.post("/user/delete-account-web")
-async def delete_account_web(request: UserLoginRequest):
+@router.post("/user/delete-account-web", dependencies=[Depends(_login_rate_limit)])
+async def delete_account_web(
+    request: UserLoginRequest,
+    background: BackgroundTasks = None,
+    address: str = Depends(client_address),
+):
     """Web self-service account deletion using username and password."""
+    attempt = await _limit_wrong_passwords(address, request.username)
     user = await _get_user(request.username.strip())
     if not user:
         raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
@@ -670,7 +721,8 @@ async def delete_account_web(request: UserLoginRequest):
     if not matched:
         raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
 
-    await _delete_user_account_rows(user)
+    limiter.forget(**attempt)
+    await _delete_files(await _delete_user_account_rows(user), background)
     logger.info("Deleted user account via web form", username=user["username"], user_id=user["id"])
     return {
         "status": "success",

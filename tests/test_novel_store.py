@@ -123,12 +123,11 @@ class FakeD1:
                 if c[1] == nid
             ]
 
-        if "SELECT 1 FROM chapters WHERE r2_content_path = ?" in sql:
-            key = params[0]
-            return [{"1": 1}] if any(c[4] == key for c in self.chapters) else []
+        if "SELECT COUNT(*) AS n FROM chapters" in sql:
+            return [{"n": sum(c[1] == params[0] for c in self.chapters)}]
 
-        if "SELECT 1 FROM chapters WHERE r2_audio_path = ?" in sql:
-            return []
+        if "FROM chapters WHERE r2_content_path IN" in sql:
+            return [{"k": c[4]} for c in self.chapters if c[4] in params]
 
         if "SELECT 1 FROM novels WHERE cover_url = ?" in sql:
             key = params[0]
@@ -150,11 +149,15 @@ class FakeD1:
             }
         elif "INTO chapters" in sql:
             self.chapters.append(params)
+        elif sql.startswith("UPDATE novels SET total_chapters"):
+            self.novels[params[1]]["total_chapters"] = params[0]
         elif sql.startswith("UPDATE novels SET cover_url"):
             self.novels[params[1]]["cover_url"] = params[0]
         elif sql.startswith("DELETE FROM user_progress WHERE novel_id = ?"):
             nid = params[0]
             self.progress = [p for p in self.progress if p.get("novel_id") != nid]
+        elif sql.startswith("DELETE FROM saved_passages WHERE novel_id = ?"):
+            pass
         elif sql.startswith("DELETE FROM chapters WHERE novel_id = ?"):
             nid = params[0]
             self.chapters = [c for c in self.chapters if c[1] != nid]
@@ -235,15 +238,27 @@ def test_existing_novel_is_not_overwritten(monkeypatch):
     assert d1.chapters == []
 
 
-def test_empty_slug_collision_gets_suffix(monkeypatch):
-    # A row with no chapters (e.g. a failed earlier upload) holds the slug.
-    d1 = FakeD1([{"id": "pride-and-prejudice", "title": "Pride and Prejudice", "total_chapters": 0}])
+def test_an_empty_row_from_a_failed_import_is_completed(monkeypatch):
+    d1 = FakeD1([{"id": "pride-and-prejudice", "title": "Pride and Prejudice", "total_chapters": 0,
+                  "user_id": None, "is_public": 1}])
+    _patch(monkeypatch, d1)
+
+    slug = _run(novel_store.store_novel(NOVEL, CHAPTERS, None, user_id=None, is_public=True))
+
+    assert slug == "pride-and-prejudice"
+    assert d1.novels[slug]["total_chapters"] == 2
+
+
+def test_an_import_never_writes_to_someones_unfinished_upload(monkeypatch):
+    theirs = {"id": "pride-and-prejudice", "title": "Pride and Prejudice", "total_chapters": 0,
+              "user_id": "u1", "is_public": 0}
+    d1 = FakeD1([theirs])
     _patch(monkeypatch, d1)
 
     slug = _run(novel_store.store_novel(NOVEL, CHAPTERS, None, user_id=None, is_public=True))
 
     assert slug == "pride-and-prejudice-1"
-    assert d1.novels[slug]["is_public"] == 1
+    assert d1.novels["pride-and-prejudice"] == theirs
 
 
 def test_two_users_uploading_same_novel_get_isolated_versions_and_delete_only_their_own(monkeypatch):

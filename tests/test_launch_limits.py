@@ -56,7 +56,10 @@ def test_only_admins_can_change_any_cover(monkeypatch):
     assert exc.value.status_code == 403
 
     monkeypatch.setattr(settings, "ADMIN_USERS", " Boss , other")
-    assert _run(require_admin(_caller("boss"))).username == "boss"
+    assert _run(require_admin(_caller("Boss"))).username == "Boss"
+    for look_alike in ("boss", "BOSS", "Bo\u017fs"):   # the last one is a long s
+        with pytest.raises(HTTPException):
+            _run(require_admin(_caller(look_alike)))
     with pytest.raises(HTTPException):
         _run(require_admin(_caller("reader")))
 
@@ -86,7 +89,7 @@ def test_sign_ups_are_limited_per_address():
 
 def test_uploads_are_limited_in_number_and_size(monkeypatch):
     assert _dependency(epub.upload_epub) is epub._upload_rate_limit
-    monkeypatch.setattr(epub, "parse_epub_content", lambda content: pytest.fail("parsed"))
+    monkeypatch.setattr(epub, "parse_epub", lambda content: pytest.fail("parsed"))
 
     def upload(data, size=None):
         file = UploadFile(io.BytesIO(data), filename="b.epub", size=size or len(data))
