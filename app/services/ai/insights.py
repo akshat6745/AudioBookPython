@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from functools import lru_cache
 from typing import Any, Awaitable, Callable
 
 from app.services.ai.db_transfer import answers_pattern
@@ -595,6 +596,9 @@ def _hindi_form(word: str) -> str:
     return word[4:] if word.startswith("श्री") and len(word) > 6 else word
 
 
+_HINDI_STOP_FORMS = {_hindi_form(w) for w in _HINDI_STOPWORDS}
+
+
 def hindi_stem(word: str) -> str:
     """One form for search: every ending off (हनुमान्जीने, हनुमान = हनुमान)."""
     while (m := _HINDI_ENDING.search(word)) and m.start() > 1:
@@ -613,10 +617,13 @@ def _hindi_text_words(text: str) -> set[str]:
     return out
 
 
-def _hindi_name_words(name: str) -> set[str]:
-    stop = {_hindi_form(w) for w in _HINDI_STOPWORDS}
-    words = {_hindi_form(re.sub(r"(?<=..)जी$", "", w)) for w in _HINDI.findall(name)}
-    return {w for w in words if len(w) > 1 and w not in stop}
+@lru_cache(maxsize=8192)
+def _hindi_name_words(name: str) -> frozenset[str]:
+    found = _HINDI.findall(name)
+    if not found:
+        return frozenset()        # asked for every English name too: keep it cheap
+    words = {_hindi_form(re.sub(r"(?<=..)जी$", "", w)) for w in found}
+    return frozenset(w for w in words if len(w) > 1 and w not in _HINDI_STOP_FORMS)
 
 
 def _name_words(name: str) -> set[str]:
