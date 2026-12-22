@@ -63,4 +63,6 @@ Checked: every summary, every "said X" tag against the label, every place where 
   back (30). $1.24.
 - **Crime and Punishment 9-43** (175k words, 2,731 spoken): no wrong speaker found, 1 missing filled. Checker changed 10,
   1 taken back (13, order of events).
+- **Great Expectations 9-61** (165k words, 2,354 spoken): no wrong speaker found. Checker changed 14, 2 taken back (40, 42);
+  1 clumsy sentence put right (23).
 - The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
