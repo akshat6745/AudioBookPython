@@ -73,4 +73,7 @@ Checked: every summary, every "said X" tag against the label, every place where 
   1 taken back (13, order of events).
 - **Great Expectations 9-61** (165k words, 2,354 spoken): no wrong speaker found. Checker changed 14, 2 taken back (40, 42);
   1 clumsy sentence put right (23).
+- **Dawnshard 3-23** (56k words, 1,088 spoken; not Gutenberg, ran the same way): the Sleepless talking mind to mind without
+  quotation marks (section 9, 24 paragraphs) labelled by hand; the set-up only looks at quoted lines. The written spanreed
+  talk with Vstim (section 12) is left to the narrator. Checker changed 10; its claim that the sailors were killed on deck (18) taken out.
 - The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
