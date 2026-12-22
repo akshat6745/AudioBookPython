@@ -33,9 +33,11 @@ class Runs:
     """The text each analysis run worked from, loaded when first needed."""
 
     def __init__(self, folders: list[str], named: dict[str, str] | None = None):
-        self.paths = {os.path.basename(os.path.dirname(p)): p for f in folders
-                      for p in glob.glob(f"{f}/**/chapters.jsonl", recursive=True)}
-        self.paths.update(named or {})
+        self.paths: dict[str, list[str]] = defaultdict(list)
+        for f in folders:  # two runs of one book can have folders of the same name
+            for p in glob.glob(f"{f}/**/chapters.jsonl", recursive=True):
+                self.paths[os.path.basename(os.path.dirname(p))].append(p)
+        self.paths.update({name: [p] for name, p in (named or {}).items()})
         self.loaded: dict[str, dict[str, list]] = {}
 
     def analysed(self, model: str, stored) -> bool | None:
@@ -46,10 +48,11 @@ class Runs:
         run = name.group(1)
         if run not in self.loaded:
             texts = defaultdict(list)
-            for line in open(self.paths[run], encoding="utf-8"):
-                clean = [p.strip() for p in json.loads(line)["paragraphs"] if p and p.strip()]
-                if clean:
-                    texts[clean[0]].append(clean)
+            for path in self.paths[run]:
+                for line in open(path, encoding="utf-8"):
+                    clean = [p.strip() for p in json.loads(line)["paragraphs"] if p and p.strip()]
+                    if clean:
+                        texts[clean[0]].append(clean)
             self.loaded[run] = texts
         stored = list(stored)
         return any(stored[i:i + len(t)] == t for i in range(min(MAX_LEADING, len(stored)))

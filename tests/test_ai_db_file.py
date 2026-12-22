@@ -300,6 +300,17 @@ def test_export_keeps_only_verified_chapters_and_the_three_tables(world, tmp_pat
     run(local.close())
 
 
+def test_two_runs_in_folders_of_the_same_name_are_both_known(tmp_path):
+    for parent, words in (("first", "From the first run."), ("second", "From the second run.")):
+        folder = tmp_path / parent / "book"
+        folder.mkdir(parents=True)
+        (folder / "chapters.jsonl").write_text(json.dumps({"paragraphs": [words]}))
+    runs = export_ai_db.Runs([str(tmp_path)])
+    assert runs.analysed("m (book)", ["From the first run."]) is True
+    assert runs.analysed("m (book)", ["From the second run."]) is True
+    assert runs.analysed("m (book)", ["From neither."]) is False
+
+
 # ── Shared, busy, broken files ───────────────────────────────────────────────
 
 def test_two_processes_open_and_write_at_once(tmp_path):

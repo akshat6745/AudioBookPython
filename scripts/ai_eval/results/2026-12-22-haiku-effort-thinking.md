@@ -195,6 +195,7 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
   all 61 story chapters of Pride and Prejudice. Twelve of those were cut short in the local copy only
   (2 December upload, old parser); the full text was put in on 23 December. Production already had it.
 - **Live since 23 December**: nine books merged on the server with `scripts/ai_db/` (920 -> 1,249 chapters, 37
-  books, every chapter's text matched). Server backup: `/data/ai/before-20261223.sqlite`. 24 of 70 books in the
-  library have every story chapter analysed. The Way of Kings: 58 analysed chapters are not live, because
-  production's text differs from what was analysed.
+  books, every chapter's text matched). Server backup: `/data/ai/before-20261223.sqlite`. 25 of 70 books in the
+  library have every story chapter analysed. The Way of Kings followed the same day (36 -> 94 chapters live, total
+  1,307): its text had matched all along, but the exporter compared 58 chapters with another run whose folder had
+  the same name. Fixed in `export_ai_db.py`. Backup before it: `/data/ai/before-wok-20261223.sqlite`.
