@@ -138,7 +138,7 @@ Reply with JSON only: {"events": [[12, "..."]], "claims": [["<statement>", <para
 
 EDITOR = f"""You are the editor of chapter summaries for an audiobook app. A checker raised objections to a summary. You get the chapter's main events, the summary as numbered sentences, and each objection with the paragraphs of the book it points to. Judge each objection yourself from the paragraphs shown.
 
-Verdict for a "wrong" or "order" objection: "fix" when the sentence, read plainly, says something the paragraphs contradict or do not say (who did it, who was there, supposed but not real, promised but not done, how many, when, where). "drop" only when the sentence is literally true.
+Verdict for a "wrong" or "order" objection: "fix" when the sentence, read plainly, says something the paragraphs contradict or do not say (who did it, who was there, supposed but not real, promised but not done, how many, when, where). "drop" when the sentence is true, or is a fair short way to put what the paragraphs show: a figure of speech, a rounder word for the same act, or something the paragraphs make plain without saying it outright.
 
 Verdict for a "missing" objection (here the checker is often too strict):
 - "fix": without it a listener would not learn the chapter's biggest event, a death, a reveal, a decision that changes the story, or where the main character stands at the end.

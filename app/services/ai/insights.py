@@ -56,6 +56,7 @@ CONTEXT_CHARS = 200
 MAX_CAST_IN_PROMPT = 60
 SUMMARY_MAX_WORDS = 80
 SECTION_MAX_WORDS = 40
+SECTION_KEEP_WORDS = 60     # what is stored: models run over the asked length
 # Section length in words: aim for SECTION_WORDS, cut at a scene break between
 # SECTION_MIN_WORDS and SECTION_MAX_LEN_WORDS when there is one.
 SECTION_WORDS = 1500
@@ -365,6 +366,16 @@ def _clean_str(v: Any, limit: int = 200) -> str:
     return v.strip()[:limit] if isinstance(v, str) else ""
 
 
+def _trim_section(text: str) -> str:
+    """A section summary a little over the asked length is kept whole; a longer
+    one stops at a sentence, never in the middle of one."""
+    if len(text.split()) <= SECTION_KEEP_WORDS:
+        return text
+    head = " ".join(text.split()[:SECTION_KEEP_WORDS])
+    ends = [m.end() for m in re.finditer(r"[.!?][”’\"']?(?=\s)", head + " ")]
+    return head[:ends[-1]] if ends else _trim_words(text, SECTION_MAX_WORDS)
+
+
 def _trim_words(text: str, n: int = SUMMARY_MAX_WORDS) -> str:
     words = text.split()
     return text if len(words) <= n else " ".join(words[:n]).rstrip(",;:") + "…"
@@ -435,7 +446,7 @@ def _sections(raw: Any, n: int) -> list[str] | None:
                 by_n[k] = text
     if len(by_n) != n:
         return None
-    return [_trim_words(_clean_str(by_n[k], 1000), SECTION_MAX_WORDS) for k in range(1, n + 1)]
+    return [_trim_section(_clean_str(by_n[k], 1000)) for k in range(1, n + 1)]
 
 
 def speaker_schema(delivery: bool = False) -> dict:
@@ -1074,7 +1085,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict],
     # first part whose section summaries didn't come back right.
     section_rows: list[dict] = []
     for part, st in zip(parts, stories):
-        summaries = ([_trim_words(st["summary"], SECTION_MAX_WORDS)] if len(part) == 1
+        summaries = ([_trim_section(st["summary"])] if len(part) == 1
                      else st["sections"])
         if not summaries:
             break

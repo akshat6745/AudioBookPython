@@ -40,3 +40,18 @@ def test_joined_names_reach_the_cast_too():
     assert r["speakers"] == {"1": "the king", "2": "Huck"}
     assert [c["name"] for c in r["characters"]] == ["the king", "Huck"]
     assert r["characters"][0]["aliases"] == ["Capet", "Looy"] and r["characters"][0]["facts"] == ["a", "b"]
+
+
+def test_sections_cut_off_or_naming_someone_too_early_are_redone():
+    known = {w.lower() for w in "Miss Manette met Lorry at Dover in the inn".split()}
+    r = {"sections": [{"end": 3, "summary": "Then Lucie met Lorry at Dover."},
+                      {"end": 6, "summary": "Lorry met Miss Manette."}, {"end": 9, "summary": "He hands Lorry a…"}]}
+    got = S.redo_sections(r, known)
+    assert list(got) == [1, 3] and "Lucie" in got[1][1] and got[3][1] == "cut off"
+
+
+def test_a_speaker_missing_from_the_cast_gets_the_earlier_row():
+    recs = {1: {"speakers": {}, "characters": [{"name": "Lorry", "role": "banker", "aliases": ["L"], "facts": ["x"]}]},
+            2: {"speakers": {"4": "Lorry", "5": "a ghost"}, "characters": []}}
+    S.fill_cast(recs)
+    assert recs[2]["characters"] == [{"name": "Lorry", "role": "banker", "aliases": [], "facts": []}]

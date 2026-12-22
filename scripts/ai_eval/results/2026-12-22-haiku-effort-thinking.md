@@ -123,3 +123,10 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
 - `DISABLE_PROMPT_CACHING=1` works for one-shot calls: no 1.25x cache-write price.
 - Sonnet 5.6 thinking cannot be switched off (docs: always on); about half of its output here.
 - Not tried: Batch API (half price, but billed through an API key, not the subscription).
+
+### First five chapters of A Tale of Two Cities (3-7, 13.2k words)
+- Speakers: all 160 lines opening with speech checked by hand, none wrong or blank; the two Haiku reads agreed on every one.
+- Summaries, first try: 5 of 5 "repaired", but only two had a real slip; the rest was hair-splitting and one repair made the summary worse. The checker's editor now also drops objections to a fair paraphrase; all 5 new summaries passed and were read by hand.
+- Section summaries were cut at 40 words with "…" (5-60% of them in earlier imports too). Now kept to 60 words and cut only at a sentence end.
+- "Lucie" appeared in a section six chapters before the book names her. Names not yet in the book are now found by code and that section is rewritten by Sonnet in the same call.
+- Planted mistakes: the loosened checker still fixed 4 of 4 false statements, but let a dropped ending pass (1 of 1 missed).

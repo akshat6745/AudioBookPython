@@ -778,7 +778,7 @@ class LeanRun:
         parts = [s.get("_part", list(range(len(sections)))) for s in stories]
         section_rows: list[dict] = []
         for part, st in zip(parts, stories):
-            summaries = ([I._trim_words(st["summary"], I.SECTION_MAX_WORDS)] if len(part) == 1
+            summaries = ([I._trim_section(st["summary"])] if len(part) == 1
                          else st["sections"])
             if not summaries:
                 break

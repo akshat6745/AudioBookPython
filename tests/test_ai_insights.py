@@ -644,3 +644,11 @@ def test_cast_of_someone_elses_private_book_is_not_found(d1):
     with pytest.raises(HTTPException) as e:
         run(ai_api.ai_cast("private", caller=_reader()))
     assert e.value.status_code == 404
+
+
+def test_section_summaries_never_stop_in_mid_sentence():
+    from app.services.ai import insights
+    fifty = ("One two three four five. " * 10).strip()
+    assert insights._trim_section(fifty) == fifty
+    cut = insights._trim_section(("word " * 24 + "end. ") * 3)
+    assert cut.endswith("end.") and len(cut.split()) == 50
