@@ -139,7 +139,7 @@ row changed. Server backup `/data/ai/before-openings-20261223.sqlite`, local `lo
 
 ## Ask and recap in Hindi (2026-12-23)
 
-The Ramayana is imported into `local/ai.sqlite` (653 chapters) but NOT live. Recap and the character list work in Hindi as they are.
+The Ramayana is imported into `local/ai.sqlite` (653 chapters) and live since 2026-12-23 (see the end). Recap and the character list work in Hindi as they are.
 Ask did not: the keyword search ignored Hindi words, SQLite split them at vowel signs, and every Hindi question had the same
 saved-answer key, so a second question would get the first one's answer. Fixed in `ask.py` (tests: `tests/test_ai_ask_hindi.py`).
 The production server needs `ask.py` and `insights.py` from this branch before the Ramayana goes live. Any Ramayana rows in `chunk_fts` / `chunk_done` made
@@ -148,3 +148,16 @@ by the old code must be cleared then (none on 2026-12-23).
 Checked with 13 questions at chapters 200, 412 and 653, using the real prompts. Haiku 5.5 answered in place of Gemini, which was not
 called. One wrong: "how did Hanuman burn Lanka" said it had not been told. Questions typed in English find no Hindi passages.
 Search covers only the last 80 chapters (same as other books).
+
+## Live (2026-12-23)
+
+Server code: `release/hindi-ask` (a22a952), on top of the speaker-names release. A slow Hindi name lookup was found on the server
+first (merging all books took 235 s instead of 4) and fixed: 2.8 s. The Ramayana was then merged: 1,682 -> 2,335 chapters,
+38 -> 39 books, only the Ramayana changed, nothing lost, 11,291 of 11,510 spoken lines show a name. Hindi search and the
+glossary answer were tried on the server with a copy of its database; Gemini was not called. Backups:
+`/data/ai/before-ramayana-20261223.sqlite`, image `release-api:before-hindi`.
+
+## Lord of the Mysteries 1-10: test of the analyze-novel skill
+
+5.5 minutes, about $0.21 list. Summaries right; 16 speaker fixes: 10 narration lines with a quoted term (now dropped by
+`review.py merge`), two fortune-tellers under one label, two inspectors swapped, one line without a speaker. Not imported.
