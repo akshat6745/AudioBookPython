@@ -162,6 +162,10 @@ _OTHER_PERSON = {"mrs", "miss", "ms", "madame", "mme", "mademoiselle", "mlle", "
                  "wife", "husband", "grandfather", "grandmother", "cousin", "nephew", "niece"}
 
 
+# \w leaves out Hindi vowel signs: it would find राम's letters inside परशुराम.
+_ANY_WORD = r"[\w\u0900-\u0963'’-]+"
+
+
 def canonical_speaker(name: str, cast: list[dict]) -> str:
     """One name per character, so a renderer keeps one voice: an alias becomes
     its character's name, and a name whose words all sit in exactly one longer
@@ -178,13 +182,13 @@ def canonical_speaker(name: str, cast: list[dict]) -> str:
     # inside "Edmond Dantès".
     if not _name_words(name):
         return name
-    words = set(re.findall(r"[\w'’-]+", low))
+    words = set(re.findall(_ANY_WORD, low))
     longer = {}
     short = [c["name"] for c in cast if short_form(c["name"], name)]
     if len(short) == 1 and low not in {c["name"].lower() for c in cast}:
         return short[0]
     for c in cast:
-        other = set(re.findall(r"[\w'’-]+", c["name"].lower()))
+        other = set(re.findall(_ANY_WORD, c["name"].lower()))
         # "Mrs. Joe Gargery" is Joe's wife: a word naming another person
         # (a woman's title, kin, old/young) is never added.
         # Such a name still counts as a candidate: "Dantès" with "Edmond Dantès"
@@ -574,13 +578,48 @@ _NAME_STOPWORDS = {
 }
 
 
+# ── Hindi names. Books print endings on the name (मन्थराको, नारदजीने), honorifics
+# before it (श्रीराम), and spell one nasal two ways (अङ्गद, अंगद).
+_HINDI = re.compile(r"[\u0900-\u0963\u0970-\u097f]+")
+_HINDI_ENDING = re.compile(r"(?:को|का|के|की|से|ने|में|पर|तक|भी|ही|द्वारा|सहित|जी)$")
+_HINDI_STOPWORDS = {
+    "श्री", "राजा", "रानी", "महाराज", "महारानी", "राजकुमार", "राजकुमारी", "देव", "देवी", "मुनि",
+    "ऋषि", "महर्षि", "ब्रह्मर्षि", "राजर्षि", "माता", "पिता", "भाई", "पुत्र", "पुत्री", "पत्नी", "एक",
+    "को", "का", "के", "की", "से", "ने", "में", "पर", "और", "वह", "वे",
+}
+
+
+def _hindi_form(word: str) -> str:
+    """One spelling for matching: अङ्गद = अंगद, हनुमान् = हनुमान, श्रीराम = राम."""
+    word = re.sub(r"[ङञणनम]्(?=[क-ह])", "ं", word).replace("ँ", "ं").rstrip("्")
+    return word[4:] if word.startswith("श्री") and len(word) > 6 else word
+
+
+def _hindi_text_words(text: str) -> set[str]:
+    """Every word, and what is left of it without each ending."""
+    out = set()
+    for w in set(_HINDI.findall(text)):
+        out.add(_hindi_form(w))
+        while (m := _HINDI_ENDING.search(w)) and m.start() > 1:
+            w = w[:m.start()]
+            out.add(_hindi_form(w))
+    return out
+
+
+def _hindi_name_words(name: str) -> set[str]:
+    stop = {_hindi_form(w) for w in _HINDI_STOPWORDS}
+    words = {_hindi_form(re.sub(r"(?<=..)जी$", "", w)) for w in _HINDI.findall(name)}
+    return {w for w in words if len(w) > 1 and w not in stop}
+
+
 def _name_words(name: str) -> set[str]:
     return {w for w in re.findall(r"[a-z][a-z'’-]+", name.lower())
-            if len(w) > 2 and w not in _NAME_STOPWORDS}
+            if len(w) > 2 and w not in _NAME_STOPWORDS} | _hindi_name_words(name)
 
 
 def text_words(paragraphs: list[str]) -> set[str]:
-    return set(re.findall(r"[a-z][a-z'’-]+", "\n".join(paragraphs).lower()))
+    text = "\n".join(paragraphs)
+    return set(re.findall(r"[a-z][a-z'’-]+", text.lower())) | _hindi_text_words(text)
 
 
 _TITLE_OF = re.compile(r"(?:the )?(king|queen|prince|princess|duke|duchess|lord|lady) of ")
@@ -649,6 +688,8 @@ def name_in_text(name: str, words: set[str]) -> str:
         w = core.group(0).lower().rstrip("'’s") if core else ""
         if w and (w in words or core.group(0).lower() in words or w in _NAME_STOPWORDS):
             kept.append(tok)
+        elif _HINDI.search(tok) and _hindi_name_words(tok) <= words:
+            kept.append(tok)
     out = " ".join(kept).strip(" ,;:-")
     out = re.sub(r"(?:\s+(?:the|a|an|of|in|on|at|with|and|to|from|who))+$", "", out)
     if re.match(r"(?:(?:the|a|an)\s+)?(?:of|in|on|at|with|from)\s", out):
@@ -709,6 +750,7 @@ def title_here(name: str, words: set[str]) -> bool:
     """A speaker known only by title ("the king", "the old captain") whom the
     text calls just that."""
     toks = [t for t in re.findall(r"[a-z'’-]+", name.lower()) if t not in ("the", "a", "an")]
+    toks += [_hindi_form(t) for t in _HINDI.findall(name)]
     return bool(toks) and not _name_words(name) and all(t in words for t in toks)
 
 
@@ -732,7 +774,7 @@ def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
         if low in {n.lower() for n in names}:
             if re.search(r"\bnarrator\b", c.get("role") or "", re.I):
                 return True     # a book's "I" speaks in chapters that never name them
-            return any(re.search(r"\b(?!The\b)[A-Z]", n)
+            return any((re.search(r"\b(?!The\b)[A-Z]", n) or _HINDI.search(n))
                        and alias_grounded(n, words) for n in names)
     return False
 

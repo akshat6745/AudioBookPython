@@ -149,9 +149,12 @@ For the "fix" objections, repair the summary by replacing whole sentences: "edit
 Reply with JSON only: {{"verdicts": [[1, "fix", "<why, short>"]], "edits": [[2, "..."]]}}"""
 
 
+LANGUAGE = """\n\nThe book and the summary are in {0}. Write events and new sentences in {0} too, plain modern {0} that reads aloud well. JSON keys and verdict words stay in English."""
+
+
 def sentences(text: str) -> list[str]:
     """Split after . ! ? before a capital, not after a title or an initial."""
-    parts = re.split(r"(?<=[.!?…])\s+(?=[A-Z“‘])", text.strip())
+    parts = re.split(r"(?<=[.!?…])\s+(?=[A-Z“‘])|(?<=[।॥])\s+|(?<=[!?])\s+(?=[\u0900-\u097f])", text.strip())
     out: list[str] = []
     for x in parts:
         if out and re.search(r"(?:\b(?:Mrs?|Ms|Dr|St|Rev|Capt|Col|Prof)|\b[A-Z])\.$", out[-1]):
@@ -262,6 +265,9 @@ async def amain(a) -> None:
              "paragraphs": texts[(r["book"], r["chapter"])]}
             for r in recs if r.get("ok", True) and r.get("story") is not False and r.get("summary")
             and (only is None or r["chapter"] in only)]
+    if a.language:
+        global CLAIMS, EDITOR
+        CLAIMS, EDITOR = (x + LANGUAGE.format(a.language) for x in (CLAIMS, EDITOR))
     rt = LeanCLI(a.model, a.concurrency, ValueError)
     if "haiku" in a.model and not a.report_only:
         done = await check_small(rt, todo, a.effort or "medium")
@@ -292,5 +298,6 @@ if __name__ == "__main__":
     ap.add_argument("--model", default="claude-haiku-5-5")
     ap.add_argument("--effort", default="", help="default: medium for Haiku, low for others")
     ap.add_argument("--concurrency", type=int, default=3)
+    ap.add_argument("--language", default="", help="language of the book and its summaries (default: English)")
     ap.add_argument("--report-only", action="store_true")
     asyncio.run(amain(ap.parse_args()))
