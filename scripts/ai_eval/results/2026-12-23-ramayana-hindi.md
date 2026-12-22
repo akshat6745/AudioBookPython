@@ -76,4 +76,7 @@ Checked: every summary, every "said X" tag against the label, every place where 
 - **Dawnshard 3-23** (56k words, 1,088 spoken; not Gutenberg, ran the same way): the Sleepless talking mind to mind without
   quotation marks (section 9, 24 paragraphs) labelled by hand; the set-up only looks at quoted lines. The written spanreed
   talk with Vstim (section 12) is left to the narrator. Checker changed 10; its claim that the sailors were killed on deck (18) taken out.
+- **Moby Dick 15-141** (191k words, 1076 spoken): no wrong speaker found. Five chapters printed like a play (37-40, 108 in the
+  book's numbering) had no speakers, since the set-up only looks at quoted lines: labelled by hand. Its three-line chapter 122
+  got no summary: written by hand. Checker changed 17, none taken back; 2 sentences put right.
 - The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
