@@ -75,3 +75,19 @@ def test_a_settled_name_gives_way_only_to_one_the_book_uses():
     assert keep("Lucie Manette", "Miss Manette") == "Lucie Manette"
     assert keep("Ernest Defarge", "Monsieur Defarge") == "Monsieur Defarge"
     assert keep("Jacques Five", "the mender of roads") == "the mender of roads"
+
+
+def test_people_the_second_read_keeps_apart_are_not_paired():
+    a = {1: {"speakers": {str(i): "Defarge" for i in range(9)} | {str(i): "Mr. Lorry" for i in range(9, 14)}}}
+    b = {1: {"speakers": {str(i): "the gaoler" if i < 4 else "the postmaster" if i < 8 else "Defarge" for i in range(9)}
+             | {str(i): "Jarvis Lorry" for i in range(9, 14)}}}
+    names = S.pair_names(a, b, [1])
+    assert names.get("Jarvis Lorry") == "Mr. Lorry"
+    assert "the gaoler" not in names and "the postmaster" not in names
+    assert set(S.doubtful(a[1], b[1], ["“Yes.”"] * 14, names)) == set(range(8))
+
+
+def test_a_quote_inside_narration_is_asked_only_when_the_reads_disagree():
+    paras = ["He cried, “Down!”", "The sign said “Bank”."]
+    a = {"speakers": {"0": "Defarge", "1": "Defarge"}}
+    assert S.doubtful(a, {"speakers": {"0": "the crowd"}}, paras, {}) == {0: ["Defarge", "the crowd"]}

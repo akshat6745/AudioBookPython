@@ -34,10 +34,12 @@ same: names in the cast list, or among the earlier speakers, that are certainly 
 summary: 45-65 words, past tense, in story order, for a listener who wants to pick the story up again. Say who did what, by name. Deaths, reveals, decisions and how the chapter ends come before small scenes. State only what the paragraphs or both readers support. Nothing from later chapters. The storyteller is not a person in the story unless "I" takes part in it. Tell a guess, a hint or a dream as one.
 speakers: one row for every paragraph marked ?, with who says the speech that paragraph opens with. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator.
 sections: one row for each section listed under a chapter, else []: what happens in just those paragraphs, 20-40 words, whole sentences, past tense.
-A name marked "not yet" is one the book gives only later: never use it; call the person what this chapter calls them."""
+A name marked "not yet" is one the book gives only later: never use it; call the person what this chapter calls them.
+
+Write the JSON straight away. Do not draft or count words before it."""
 
 
-READER = """You note what happens and who speaks in chapters of a novel. Paragraphs are numbered. For every paragraph number asked for, name the person who says the speech that paragraph opens with. Follow the turns of the talk: an untagged line usually answers the one before. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator. Leave out a paragraph only when nobody could tell.
+READER = """You note what happens and who speaks in chapters of a novel. Paragraphs are numbered. For every paragraph number asked for, name the person who says the speech that paragraph opens with, or the first speech in it if it opens with narration. Follow the turns of the talk: an untagged line usually answers the one before. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator. Leave out a paragraph only when nobody could tell.
 
 events: for each chapter the 6-10 things a listener must know afterwards, in order, each with the paragraph it happens in, at most 15 words, people by name: deaths, reveals, decisions, plans and tricks, where things are hidden, how the chapter ends.
 
@@ -56,25 +58,42 @@ def clip(p, n):
     return " ".join(w[:head]) + " … " + " ".join(w[-(n - head):])
 
 
+TITLES = {"the", "a", "an", "of", "mr", "mrs", "miss", "sir", "lady", "lord", "monsieur", "madame", "young", "old", "little"}
+
+
 def pair_names(a, b, chapters):
     """B's name -> A's name for the same person: the one it lines up with on
-    most of the lines both runs labelled."""
+    most of the lines both runs labelled. People B keeps apart in one chapter
+    stay apart: "the gaoler" is not Defarge because A called everybody Defarge."""
+    bare = lambda n: {w for w in re.findall(r"\w+", n.lower()) if w not in TITLES}
     m = collections.defaultdict(collections.Counter)
+    beside = collections.defaultdict(lambda: collections.defaultdict(set))   # B's name -> A's name -> B's others
     for c in chapters:
         sa, sb = a[c].get("speakers") or {}, b[c].get("speakers") or {}
         for k, v in sb.items():
             if k in sa:
                 m[v][sa[k]] += 1
+        for k, v in sb.items():
+            for k2, v2 in sb.items():
+                if v2 != v and k in sa and sa.get(k2) == sa[k]:
+                    beside[v][sa[k]].add(v2)
     out = {}
     for v, cnt in m.items():
         top, n = cnt.most_common(1)[0]
-        if n >= 0.6 * sum(cnt.values()) and (n >= 3 or v.lower() == top.lower()):
+        apart = any(not bare(v) & bare(o) for o in beside[v][top]) and not bare(v) & bare(top)
+        if n >= 0.6 * sum(cnt.values()) and (n >= 3 or v.lower() == top.lower()) and not apart:
             out[v] = top
     return out
 
 
 def quoted(paras):
     return [i for i, p in enumerate(paras) if p.lstrip().startswith(("“", '"', "‘"))]
+
+
+def inside(paras):
+    """Paragraphs that open with narration and quote somebody further on."""
+    asked = set(quoted(paras))
+    return [i for i, p in enumerate(paras) if "“" in p and i not in asked]
 
 
 def doubtful(a, b, paras, names):
@@ -85,6 +104,11 @@ def doubtful(a, b, paras, names):
         y = names.get(y, y)
         if not x or x != y:
             out[i] = [n for n in dict.fromkeys((x, y)) if n]
+    for i in inside(paras):   # often a quoted word or a sign, so only a real disagreement counts
+        x, y = sa.get(str(i)), sb.get(str(i))
+        y = names.get(y, y)
+        if x and y and x != y:
+            out[i] = [x, y]
     return out
 
 
@@ -108,7 +132,7 @@ def packet(ch, a, b, paras, names, seen=()):
     for i in named:
         show[i] = max(show.get(i, 0), 40)
     sa = a.get("speakers") or {}
-    lines, last = [], None
+    lines, last, quotes = [], None, set(inside(paras))
     for i in sorted(show):
         if last is not None and i != last + 1:
             lines.append("…")
@@ -118,7 +142,9 @@ def packet(ch, a, b, paras, names, seen=()):
         elif sa.get(str(i)):
             mark += " " + sa[str(i)]
         lines.append(f"[{mark.strip()}] "
-                     + (around(paras[i], named[i], show[i]) if i in named else clip(paras[i], show[i])))
+                     + (around(paras[i], named[i], show[i]) if i in named
+                        else around(paras[i], "“", show[i]) if i in doubt and i in quotes
+                        else clip(paras[i], show[i])))
         last = i
     if not b.get("events"):
         note = "; ".join(f"{e[0]} {e[1]}" for e in a.get("events") or [] if len(e) == 2)
@@ -273,7 +299,7 @@ def second_read(model, a, text, todo, effort):
     out = {c: {"speakers": {}, "events": []} for c in todo}
 
     def run(pack):
-        want = {c: quoted(text[c]) for c in pack}
+        want = {c: sorted(quoted(text[c]) + inside(text[c])) for c in pack}
         user = cast_list([a[c] for c in pack], {}) + "\n\n" + "\n\n".join(
             f"=== Chapter {c} ===\n" + "\n".join(f"[{i}] {p}" for i, p in enumerate(text[c])) for c in pack)
         user += "\n\nParagraphs asked for:\n" + "\n".join(
@@ -423,7 +449,8 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as ex:
         res = list(ex.map(run, range(len(prompts))))
     done, kept = 0, []
-    same = [g for r, _ in res for g in (r or {}).get("same", [])
+    same = [[re.sub(r": .*", "", x) if isinstance(x, str) else x for x in g] for r, _ in res   # "Darnay: Lucie's husband"
+            for g in (r or {}).get("same", [])
             if isinstance(g, list) and len(g) > 1 and all(isinstance(x, str) for x in g)]
     settled = {v for r in before.values() for v in (r.get("speakers") or {}).values()}
     so_far = " ".join(p for c in sorted(text) if c <= max(todo) for p in text[c])

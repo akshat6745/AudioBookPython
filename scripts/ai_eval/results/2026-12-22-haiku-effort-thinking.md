@@ -145,3 +145,11 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
 - Summaries: 8 of 10 passed, 2 repaired (one false statement each), all read by hand. A chapter with a single section now gets the repaired summary as its section note too (chapter 16 had kept the old one).
 - Cost per 100k words: $0.15 + $0.08 + $0.33 + $0.13 = $0.70.
 - The book copy holds 16 stray page marks as paragraphs ("0403m"), left from pictures.
+
+### Chapters 28-37 (27.5k words), and what is left to optimise
+- Chapter 33 went badly wrong at first: the first read gave Defarge every line of a functionary, a farrier, a postmaster, an officer, a gaoler and a prisoner. The second read had them right, but `pair_names` took "the gaoler" and "the postmaster" for other names of Defarge and hid the difference. People the second read keeps apart are no longer paired. Edited again: all lines of the chapter right.
+- The other nine chapters: every line opening with speech read by hand (long lines clipped), none wrong or blank.
+- The second read now also labels quotes inside narration; only a disagreement goes to Sonnet. Live on chapter 33 only.
+- Summaries: 7 of 10 passed at first, 3 repaired. One repair (chapter 37) was itself wrong, the first text was put back by hand; chapter 33 has a new summary since its rerun, repaired once.
+- Cost per 100k words: $0.19 + $0.07 + $0.40 + $0.17 = $0.82, more than before because the edit needed two calls; chapter 33's rerun not counted.
+- Tried, on chapters 18-27: (a) thinking off for Haiku, five settings and a prompt line: it goes on thinking, no saving; (b) "write the JSON straight away" for Sonnet: 7% off the edit, repairs unchanged at 2 of 10, kept; (c) excerpts cut from 70 to 42 words: 17% off the edit, but 4 of 10 summaries needed repair and the check cost more, dropped. One run each for (c) and the check of (b).
