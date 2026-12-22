@@ -86,3 +86,17 @@ Speakers scored on the 410 lines that open with speech against a hand-corrected 
 - Fixed after these runs or between them: a wrong bracket no longer costs a retry; "the king" and an unnamed narrator are kept as speakers.
 - Open: a character with several false names (the king: Capet, the baldhead, Royalty) can still change name between chapters.
 - One run per setting, one book; the user chose 5.6 for further tuning.
+
+### Whole novel: Wuthering Heights (36 chapters, 117.8k words, 1,299 lines opening with speech)
+
+| | Haiku 5.5 low | Sonnet 5.6 trimmed, one call |
+|---|---|---|
+| Summaries repaired or flagged by the Haiku checker (of 35) | 18 | 7 |
+| Lines with no speaker | 3 | 0 |
+| List cost, before check | not split out | $1.68 ($1.43/100k words) |
+| List cost, with check | $0.49/100k words | $1.85 ($1.57/100k words) |
+
+- 5-hour window: 91% to 96% while the novel and part of the check ran, chat included.
+- Sonnet took 17 calls, no retry. 2 of its 7 repairs were reworded by hand.
+- Its one systematic speaker fault: the younger Catherine was labelled as her dead mother in 24 lines and split over three names (Cathy, Mrs. Heathcliff, Catherine Earnshaw). Fixed by hand; two people sharing a name is the open pipeline problem.
+- Imported into `local/ai.sqlite` with those fixes.
