@@ -8,7 +8,7 @@ import time
 import zipfile
 from typing import Optional
 from fastapi.responses import Response
-from app.api.deps import AuthenticatedUser, get_current_user, is_admin, require_admin
+from app.api.deps import AuthenticatedUser, get_current_user, require_admin
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
 from app.models.schemas import NovelUploadResponse, ImageInfo, NovelImagesResponse
@@ -410,26 +410,17 @@ async def generate_all_covers(caller: AuthenticatedUser = Depends(require_admin)
 async def upload_novel_cover(
     novel_id: str,
     file: UploadFile,
-    caller: AuthenticatedUser = Depends(get_current_user),
+    caller: AuthenticatedUser = Depends(require_admin),
 ):
-    """Upload a custom cover image for a novel. Accepts JPEG/PNG."""
+    """Replace a novel's cover. Admins only; accepts JPEG/PNG."""
     if not file.content_type or not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="File must be an image (JPEG/PNG)")
 
     try:
         d1 = get_d1_client()
-        user_rows = await d1.query(
-            "SELECT id FROM users WHERE username = ? COLLATE NOCASE",
-            [caller.username],
-        )
-        caller_user_id = user_rows[0]["id"] if user_rows else None
-        rows = await d1.query("SELECT id, user_id FROM novels WHERE id = ?", [novel_id])
+        rows = await d1.query("SELECT id FROM novels WHERE id = ?", [novel_id])
         if not rows:
             raise HTTPException(status_code=404, detail="Novel not found")
-        owner_id = rows[0].get("user_id")
-        owns_it = owner_id is not None and owner_id == caller_user_id
-        if not owns_it and not is_admin(caller):
-            raise HTTPException(status_code=403, detail="Not authorized to modify this novel's cover")
 
         image_bytes = await file.read()
         r2_key = cover_r2_key(novel_id)
