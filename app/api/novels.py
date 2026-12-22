@@ -14,6 +14,7 @@ from app.services.novel_store import (
     COVER_THUMB_WIDTHS,
     cover_r2_key,
     cover_thumb_r2_key,
+    delete_r2_objects,
     generate_slug,
 )
 import aiohttp
@@ -159,8 +160,10 @@ async def fetch_names(caller: AuthenticatedUser = Depends(get_current_user)):
             "LEFT JOIN user_progress up "
             "  ON up.novel_id = n.id "
             " AND up.user_id = (SELECT id FROM users WHERE username = ? COLLATE NOCASE) "
-            "WHERE n.user_id = (SELECT id FROM users WHERE username = ? COLLATE NOCASE) "
-            "   OR n.is_public = 1 "
+            # 0 chapters: still being stored, or an upload that was cut off.
+            "WHERE n.total_chapters > 0 AND ("
+            "      n.user_id = (SELECT id FROM users WHERE username = ? COLLATE NOCASE) "
+            "   OR n.is_public = 1) "
             "ORDER BY MAX(COALESCE(julianday(up.updated_at), 0), "
             "             COALESCE(julianday(n.created_at), 0)) DESC, "
             "         n.total_chapters DESC",
@@ -280,6 +283,94 @@ async def resolve_novel_id(
     raise HTTPException(status_code=404, detail=f"Novel '{name}' not found")
 
 
+async def delete_novel_rows(d1, novel: dict, user_id: str) -> list[str]:
+    """Delete a user's book from the databases. Returns the R2 keys only it
+    used, for `delete_novel_files`. `novel` needs `id` and `cover_url`."""
+    slug = novel["id"]
+    chapter_rows = await d1.query(
+        "SELECT r2_content_path, r2_audio_path FROM chapters WHERE novel_id = ?",
+        [slug],
+    )
+
+    # Delete D1 rows strictly for this novel slug and owner
+    await d1.execute("DELETE FROM user_progress WHERE novel_id = ?", [slug])
+    await d1.execute("DELETE FROM saved_passages WHERE novel_id = ?", [slug])
+    await d1.execute("DELETE FROM chapters WHERE novel_id = ?", [slug])
+    await d1.execute(
+        "DELETE FROM novels WHERE id = ? AND user_id = ?",
+        [slug, user_id],
+    )
+    get_chapter_paragraphs.cache_clear()
+
+    # The book's AI rows (insights, arcs, search index, cached answers).
+    from app.core.d1_client import get_ai_db
+    from app.services.ai.insights import forget_novel
+    try:
+        ai_failed = await forget_novel(get_ai_db(), slug)
+    except Exception as e:  # noqa: BLE001  (the AI file can't be opened: finish the delete)
+        ai_failed = [f"all: {type(e).__name__}"]
+    if ai_failed:
+        logger.info("AI rows not deleted", novel=slug, tables=ai_failed)
+
+    # Keep any R2 object another novel in D1 still references. Many keys per
+    # query: the column has no index, so each query reads the whole table.
+    keys_to_delete: list[str] = []
+    for col in ("r2_content_path", "r2_audio_path"):
+        keys = [ch[col] for ch in chapter_rows if ch.get(col)]
+        for i in range(0, len(keys), 100):
+            batch = keys[i:i + 100]
+            marks = ",".join("?" * len(batch))
+            used = await d1.query(
+                f"SELECT DISTINCT {col} AS k FROM chapters WHERE {col} IN ({marks})", batch
+            )
+            used_keys = {r["k"] for r in used}
+            keys_to_delete.extend(k for k in batch if k not in used_keys)
+
+    for cover_key in {novel.get("cover_url"), cover_r2_key(slug)}:
+        if not cover_key:
+            continue
+        still_used = await d1.query(
+            "SELECT 1 FROM novels WHERE cover_url = ? LIMIT 1",
+            [cover_key],
+        )
+        if not still_used:
+            keys_to_delete.append(cover_key)
+    keys_to_delete.extend(cover_thumb_r2_key(slug, w) for w in COVER_THUMB_WIDTHS)
+    return keys_to_delete
+
+
+async def delete_novel_files(keys: list[str], slug: str) -> None:
+    """Best-effort: delete a removed book's R2 objects."""
+    await run_in_threadpool(_delete_r2_keys, keys, slug)
+
+
+def _delete_r2_keys(keys: list[str], slug: str) -> None:
+    try:
+        s3 = _r2_client()
+        bucket = _r2_bucket()
+        if not s3 or not bucket:
+            return
+        delete_r2_objects(s3, bucket, keys, slug)
+        # Also clean up any pre-rendered StyleTTS student audio and worker
+        # manifests scoped to this exact novel slug.
+        if hasattr(s3, "get_paginator"):
+            for prefix in (
+                f"audio-student/styletts2-eye-v1/{slug}/",
+                f"student_tts/novels/{slug}/",
+                f"student_tts/coord/{slug}/",
+            ):
+                try:
+                    for page in s3.get_paginator("list_objects_v2").paginate(
+                        Bucket=bucket, Prefix=prefix
+                    ):
+                        for obj in page.get("Contents") or []:
+                            s3.delete_object(Bucket=bucket, Key=obj["Key"])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 @router.delete("/novel/{novel_id}")
 @router.delete("/novels/{novel_id}")
 async def delete_novel(
@@ -347,91 +438,8 @@ async def delete_novel(
     target_title = target["title"]
 
     try:
-        chapter_rows = await d1.query(
-            "SELECT r2_content_path, r2_audio_path FROM chapters WHERE novel_id = ?",
-            [target_slug],
-        )
-
-        # Delete D1 rows strictly for this novel slug and owner
-        await d1.execute("DELETE FROM user_progress WHERE novel_id = ?", [target_slug])
-        await d1.execute("DELETE FROM saved_passages WHERE novel_id = ?", [target_slug])
-        await d1.execute("DELETE FROM chapters WHERE novel_id = ?", [target_slug])
-        await d1.execute(
-            "DELETE FROM novels WHERE id = ? AND user_id = ?",
-            [target_slug, user_id],
-        )
-        # The book's AI rows (insights, arcs, search index, cached answers).
-        from app.core.d1_client import get_ai_db
-        from app.services.ai.insights import forget_novel
-        try:
-            ai_failed = await forget_novel(get_ai_db(), target_slug)
-        except Exception as e:  # noqa: BLE001  (the AI file can't be opened: finish the delete)
-            ai_failed = [f"all: {type(e).__name__}"]
-        if ai_failed:
-            logger.info("AI rows not deleted", novel=target_slug, tables=ai_failed)
-
-        # Collect R2 keys that belonged to this novel and verify no other novel
-        # in D1 references them before deleting from R2.
-        r2_keys_to_delete: list[str] = []
-        for ch in chapter_rows:
-            for col in ("r2_content_path", "r2_audio_path"):
-                key = ch.get(col)
-                if not key:
-                    continue
-                still_used = await d1.query(
-                    f"SELECT 1 FROM chapters WHERE {col} = ? LIMIT 1",
-                    [key],
-                )
-                if not still_used:
-                    r2_keys_to_delete.append(key)
-
-        for cover_key in {target.get("cover_url"), cover_r2_key(target_slug)}:
-            if not cover_key:
-                continue
-            still_used = await d1.query(
-                "SELECT 1 FROM novels WHERE cover_url = ? LIMIT 1",
-                [cover_key],
-            )
-            if not still_used:
-                r2_keys_to_delete.append(cover_key)
-        r2_keys_to_delete.extend(
-            cover_thumb_r2_key(target_slug, w) for w in COVER_THUMB_WIDTHS
-        )
-
-        if r2_keys_to_delete or target_slug:
-            def _delete_r2_keys(keys: list[str], slug: str) -> None:
-                try:
-                    s3 = _r2_client()
-                    bucket = _r2_bucket()
-                    if not s3 or not bucket:
-                        return
-                    for k in keys:
-                        try:
-                            s3.delete_object(Bucket=bucket, Key=k)
-                        except Exception:
-                            pass
-                    # Also clean up any pre-rendered StyleTTS student audio and worker
-                    # manifests scoped to this exact novel slug.
-                    if hasattr(s3, "get_paginator"):
-                        for prefix in (
-                            f"audio-student/styletts2-eye-v1/{slug}/",
-                            f"student_tts/novels/{slug}/",
-                            f"student_tts/coord/{slug}/",
-                        ):
-                            try:
-                                for page in s3.get_paginator("list_objects_v2").paginate(
-                                    Bucket=bucket, Prefix=prefix
-                                ):
-                                    for obj in page.get("Contents") or []:
-                                        s3.delete_object(Bucket=bucket, Key=obj["Key"])
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-
-            await run_in_threadpool(_delete_r2_keys, r2_keys_to_delete, target_slug)
-
-        get_chapter_paragraphs.cache_clear()
+        r2_keys_to_delete = await delete_novel_rows(d1, target, user_id)
+        await delete_novel_files(r2_keys_to_delete, target_slug)
         logger.info(
             "Deleted novel",
             novel=target_slug,

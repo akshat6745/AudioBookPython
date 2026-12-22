@@ -23,6 +23,7 @@ services:
       - AI_DB_PATH=${AI_DB_PATH-/data/ai/ai.sqlite}
       # One under the Gemini free tier's 15 a minute. Raise it with billing on.
       - AI_CHAT_REQUESTS_PER_MINUTE=${AI_CHAT_REQUESTS_PER_MINUTE-14}
+      - ADMIN_USERS=${ADMIN_USERS-Akshat}
     volumes:
       - ai_data:/data/ai
     expose:

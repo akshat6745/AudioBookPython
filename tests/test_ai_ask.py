@@ -267,13 +267,16 @@ def test_the_owner_has_no_daily_cap(env, monkeypatch):
     d1.db.execute("UPDATE users SET plan = 'free' WHERE id = 'u1'")
     d1.db.commit()
     monkeypatch.setattr(settings, "AI_FREE_ASK_DAILY_LIMIT", 1)
-    monkeypatch.setattr(settings, "AI_UNLIMITED_USERS", "someone, Reader")
+    monkeypatch.setattr(settings, "AI_UNLIMITED_USERS", "someone, reader")
     for q in ["Where did Mara hide the letter?", "Who rang the bell in the city?", "Who is Kell?"]:
         assert _ask(q)["source"] == "model"
     me = AuthenticatedUser(id="u1", username="reader")
     assert run(ai_api.ai_status(caller=me)) == {"features": ["ask", "recap"], "plan": "pro",
                                                 "ask_daily_limit": None, "free_asks_left": None}
     monkeypatch.setattr(settings, "AI_UNLIMITED_USERS", "")
+    monkeypatch.setattr(settings, "ADMIN_USERS", "reader")   # admins have no cap either
+    assert run(ai_api.ai_status(caller=me))["ask_daily_limit"] is None
+    monkeypatch.setattr(settings, "ADMIN_USERS", "Reader")   # capitals count
     with pytest.raises(HTTPException) as e:
         _ask("Who sent the letter to Mara?")
     assert e.value.status_code == 402

@@ -52,7 +52,9 @@ class Settings(BaseSettings):
 
     # TTS concurrency
     TTS_MAX_CONCURRENT: int = 10
-    TTS_RATE_LIMIT_REQUESTS: int = 30
+    # One request per paragraph: dialogue at 2x speed alone needs about 60 a
+    # minute, and skipping chapters loads a few paragraphs of each.
+    TTS_RATE_LIMIT_REQUESTS: int = 120
     TTS_RATE_LIMIT_WINDOW_SECONDS: int = 60
     DOWNLOAD_RATE_LIMIT_REQUESTS: int = 5
     DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS: int = 3600
@@ -69,13 +71,21 @@ class Settings(BaseSettings):
     UPLOAD_RATE_LIMIT_WINDOW_SECONDS: int = 3600
     MAX_EPUB_MB: int = 60
     MAX_EPUB_UNPACKED_MB: int = 200
+    # Reading an EPUB runs in its own process, stopped after this long.
+    EPUB_PARSE_SECONDS: int = 90
 
     # Feedback messages per user.
     FEEDBACK_RATE_LIMIT_REQUESTS: int = 5
     FEEDBACK_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
-    # Usernames allowed to change book covers, comma-separated.
-    # Empty = nobody.
+    # Wrong passwords from one address for one username, and sign-in attempts
+    # from one address in all (many phones can share a mobile address).
+    LOGIN_RATE_LIMIT_FAILURES: int = 10
+    LOGIN_RATE_LIMIT_REQUESTS: int = 200
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 900
+
+    # Admin usernames, comma-separated, matched exactly (capitals count).
+    # They may change book covers and have no daily cap on Ask. Empty = nobody.
     ADMIN_USERS: str = ""
 
     # AI features (docs: AudiobookAppFlutter/docs/AI_FEATURES_PLAN.md).
