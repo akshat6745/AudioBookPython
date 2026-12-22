@@ -574,8 +574,8 @@ def chapter_label(number: int, title: str | None) -> str:
     t = (title or "").strip()
     if not t:
         return f"Chapter {number}"
-    if t.isdigit():
-        return f"Chapter {t}"
+    if t.isdigit() or re.fullmatch(r"[IVXLC]+\.?", t):  # "7", "III."
+        return f"Chapter {t.rstrip('.')}"
     return t
 
 

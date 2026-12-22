@@ -610,3 +610,9 @@ def test_indexing_a_long_chapter_stays_under_d1s_parameter_limit(env):
     assert n > 2 * ask_service.FTS_ROWS_PER_INSERT
     with pytest.raises(ValueError, match="D1 allows 100"):
         run(d1.query("SELECT 1 WHERE 1 IN (" + ",".join("?" * 101) + ")", list(range(101))))
+
+
+def test_bare_roman_numerals_read_as_chapters():
+    label = ask_service.chapter_label
+    assert label(5, "III.") == "Chapter III" and label(2, "I") == "Chapter I"
+    assert label(7, "III. A CASE OF IDENTITY") == "III. A CASE OF IDENTITY"
