@@ -2,8 +2,8 @@
 then recap, characters and Ask. Your password is typed hidden and sent only to
 the API; nothing is stored. Reads only, except that Ask counts and may cache.
 
-    python3 scripts/check_prod_ai.py [--user Akshat] [--novel the-final-empire] [--base URL]
-    python3 scripts/check_prod_ai.py --free-limit   # REGISTERS a throwaway free account, then
+    /opt/homebrew/bin/python3 scripts/check_prod_ai.py [--user Akshat] [--novel the-final-empire] [--base URL]
+    /opt/homebrew/bin/python3 scripts/check_prod_ai.py --free-limit   # REGISTERS a throwaway free account, then
                                                     # asks 6 questions: the 6th must be refused
 
 The questions and answers are for The Final Empire, read to about chapter 14.
@@ -63,6 +63,13 @@ KNOWN = [("What is Kelsier known as?", "survivor"), ("Who is Vin's brother?", "r
          ("What does burning tin do?", "sense"),
          ("What job does Kelsier propose to his crew?", "empire|overthrow|luthadel|army|atium")]
 NOT_YET = r"(hasn.t|has not|not yet|isn.t|doesn.t|don.t|can.t|haven.t).*(reveal|known?|said|say|told|tell|happen|reach|yet)"
+try:
+    code, _, _ = call("/health")
+except urllib.error.URLError as e:
+    raise SystemExit(f"Can't connect to {a.base}: {e.reason}\nmacOS's own Python is too old for this server's "
+                     "encryption. Run it with /opt/homebrew/bin/python3 instead.")
+if code != 200:
+    raise SystemExit(f"The server isn't healthy ({code})")
 if a.free_limit:
     a.user, password = "limit_check_" + secrets.token_hex(3), secrets.token_urlsafe(18)
     code, _, _ = call("/register", {"username": a.user, "password": password})

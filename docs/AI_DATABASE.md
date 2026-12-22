@@ -26,7 +26,7 @@ listed (speaker labels are paragraph indexes). Quotas are never touched.
 
 ## Check it
 
-`python3 scripts/check_prod_ai.py` (asks for your password), and
+`/opt/homebrew/bin/python3 scripts/check_prod_ai.py` (asks for your password), and
 `--free-limit`, which registers a throwaway free account.
 
 ## Go back to the AI tables in D1
