@@ -55,6 +55,14 @@ plainly confirm:
 - **Cost**: $1.14; 5-hour window 44% to 52%, week 80% to 81%.
 - Reviewed so far: 83-277 (195 of 653).
 
+## Chapters 278-412 (Kishkindhakanda, Sundarakanda), 23 December
+
+132k words, 2,848 spoken paragraphs, every one labelled. All summaries read.
+
+- Teller put right by hand in 3 chapters: Jambavan (343), Hanuman telling Rama (411), Hanuman's long account of his
+  journey (402, 33 paragraphs had gone to whoever he was quoting).
+- Checker changed 41 summaries, 3 taken back: 294 and 297 had Vali dead before he dies in 299; 316 began with an old event.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
