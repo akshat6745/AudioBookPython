@@ -32,7 +32,7 @@ Reply with JSON only, on one line, no code fences:
 
 same: names in the cast list, or among the earlier speakers, that are certainly one person, best name first: the full name the book itself uses for them, over a nickname, a title alone or a first-met description ("the red-haired woman" who turns out to be Miss Pross). Compare every earlier speaker with the cast. Also use it to put right a name that is no name: an insult somebody was called, or a mix-up such as "the man Jerry" for the man beside Jerry (then the best name may be a new short description). Two people who share a name, such as a mother and daughter, are never joined. Leave out names that need nothing.
 summary: 45-65 words, past tense, in story order, for a listener who wants to pick the story up again. Say who did what, by name. Deaths, reveals, decisions and how the chapter ends come before small scenes. State only what the paragraphs or both readers support. Nothing from later chapters. The storyteller is not a person in the story unless "I" takes part in it. Tell a guess, a hint or a dream as one.
-speakers: one row for every paragraph marked ?, with who says the speech that paragraph opens with. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator.
+speakers: one row for every paragraph marked ?, with who says the speech that paragraph opens with. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator. A letter belongs to whoever wrote it, also when somebody reads it out. A picture caption, a sign or a title is spoken by nobody: give "".
 sections: one row for each section listed under a chapter, else []: what happens in just those paragraphs, 20-40 words, whole sentences, past tense.
 A name marked "not yet" is one the book gives only later: never use it; call the person what this chapter calls them.
 
@@ -109,6 +109,21 @@ def inside(paras):
     return [i for i, p in enumerate(paras) if "“" in p and i not in asked]
 
 
+NOBODY = {"", "nobody", "none", "caption", "narrator"}     # a storyteller is asked for by name
+SAYS = re.compile(r"\b(said|says|cried|cries|replied|answered|asked|added|returned|continued|observed|"
+                  r"exclaimed|repeated|went on|resumed|began)\b", re.I)
+
+
+def twice_running(sp, paras):
+    """Lines given to whoever spoke the line before, though that speech was
+    closed and nothing says the same person goes on. Two readers can agree on
+    this and both be wrong."""
+    q = set(quoted(paras))
+    return [i for i in sorted(q) if i - 1 in q and paras[i - 1].rfind("”") > paras[i - 1].rfind("“")
+            and sp.get(str(i)) and sp.get(str(i)) == sp.get(str(i - 1))
+            and not SAYS.search(re.sub(r"“[^”]*(”|$)", "", paras[i]))]
+
+
 def doubtful(a, b, paras, names):
     sa, sb = a.get("speakers") or {}, b.get("speakers") or {}
     out = {}
@@ -117,6 +132,8 @@ def doubtful(a, b, paras, names):
         y = names.get(y, y)
         if not x or x != y:
             out[i] = [n for n in dict.fromkeys((x, y)) if n]
+    for i in twice_running(sa, paras):
+        out.setdefault(i, [sa[str(i)]])
     for i in inside(paras):   # often a quoted word or a sign, so only a real disagreement counts
         x, y = sa.get(str(i)), sb.get(str(i))
         y = names.get(y, y)
@@ -499,8 +516,12 @@ def main():
                 main_name = alias_map(rec)
                 rec["summary"] = re.sub(r"\s+", " ", row[1]).strip()
                 for g in row[2]:
-                    if isinstance(g, list) and len(g) >= 2 and g[0] in doubt and isinstance(g[1], str) and g[1].strip():
+                    if isinstance(g, list) and len(g) >= 2 and g[0] in doubt and isinstance(g[1], str):
                         v = g[1].strip()
+                        if v.lower() in NOBODY:
+                            rec["speakers"].pop(str(g[0]), None)
+                            done += 1
+                            continue
                         rec["speakers"][str(g[0])] = main_name.get(re.sub(r"^the ", "", v.lower()), v)
                         done += 1
                 people = [[x["name"], *(x.get("aliases") or [])] for r in a.values()

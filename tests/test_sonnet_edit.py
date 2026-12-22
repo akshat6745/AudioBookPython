@@ -84,7 +84,7 @@ def test_people_the_second_read_keeps_apart_are_not_paired():
     names = S.pair_names(a, b, [1])
     assert names.get("Jarvis Lorry") == "Mr. Lorry"
     assert "the gaoler" not in names and "the postmaster" not in names
-    assert set(S.doubtful(a[1], b[1], ["“Yes.”"] * 14, names)) == set(range(8))
+    assert set(S.doubtful(a[1], b[1], ["“Yes,” he said."] * 14, names)) == set(range(8))
 
 
 def test_a_quote_inside_narration_is_asked_only_when_the_reads_disagree():
@@ -108,3 +108,8 @@ def test_husband_and_wife_are_not_one_person():
     a[1]["characters"] = [{"name": "Defarge"}, {"name": "Citizeness Defarge"}]
     b[1]["speakers"] = {str(i): "Defarge" for i in range(5)}
     assert S.pair_names(a, b, [1]) == {}
+
+
+def test_same_speaker_twice_running_is_asked():
+    p = ["“One.”", "“Two.”", "“Three,” she added.", "“A letter,", "“goes on.”"]
+    assert S.twice_running({str(i): "Ann" for i in range(5)}, p) == [1, 3]
