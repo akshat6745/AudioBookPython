@@ -78,6 +78,11 @@ All summaries read, none taken back. 1 paragraph of narration had a speaker (479
 572, 575, 591, 596, 597), among them the gods' plea and Kumbhakarna's regret in 550, both given to Brahma. The checker
 gave Rama's account of the Lanka deeds to Agastya in 575; its change was undone. All 57 summaries read.
 
+## Uttarakanda, second half: 598-653
+
+737 spoken paragraphs, all quoted lines labelled. Fixed: Lakshmana's telling of the Vritra story had drifted to the gods and to
+Brahmahatya (627, 628); the dog of 600-601 had two names. All 56 summaries read, none changed.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
