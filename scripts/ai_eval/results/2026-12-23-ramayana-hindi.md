@@ -27,3 +27,16 @@ Not imported. Recap and Ask have not been tried on Hindi.
 - **Cost**: $0.61, of which about $0.04 was checking chapters 83-92 a second time by mistake (script fixed). The
   5-hour window went from 17% to 27%, the week from 77% to 78%.
 - Reviewed so far: 83-122 (40 of 653). Next: Ayodhyakanda 41-119 = chapters 123-201.
+
+## Chapters 123-201 (Ayodhyakanda 41-119), 23 December
+
+66,168 words, 1,322 quoted paragraphs. All summaries read, and every change of speaker that the line before it does not
+plainly confirm:
+
+- **Speakers**: 54 labels gave a voice to somebody quoted inside a long story (Dasharatha telling of the hermit's son,
+  Guha of Lakshmana). `one_teller()` in `sonnet_edit.py` now keeps the teller's voice while his speech is still open
+  (more ‘ than ’). By hand: 2 lines of Shatrughna's lament in 159 were given to Bharata, 1 narration line unlabelled (127).
+- **Summaries**: 1 error of the same kind (159, who wants to enter the fire). The checker changed 23 of 79; 2 changes
+  taken back (148, 163: a death already told in the chapter before).
+- **Cost**: $1.36; 5-hour window 29% to 44%, week 78% to 80%.
+- Reviewed so far: 83-201, all of Ayodhyakanda (119 of 653). The rest runs by itself, one kanda after another.

@@ -144,6 +144,19 @@ def carry_on(sp, paras):
     return out
 
 
+def one_teller(sp, paras):
+    """{paragraph: speaker} where a Hindi speech goes on (the paragraph before opens
+    more ‘ than it closes, so the speech itself is still open) but the label went to somebody the speaker quotes: the teller keeps the voice."""
+    out = {}
+    for i in range(1, len(paras)):
+        a, p = paras[i - 1].strip(), paras[i].lstrip()
+        who = out.get(str(i - 1)) or sp.get(str(i - 1))
+        if (HINDI.search(p) and who and a.startswith("‘") and p.startswith("‘") and sp.get(str(i)) != who
+                and a.count("‘") > a.count("’")):
+            out[str(i)] = who
+    return out
+
+
 def doubtful(a, b, paras, names):
     sa, sb = a.get("speakers") or {}, b.get("speakers") or {}
     out = {}
@@ -586,6 +599,7 @@ def main():
             join_people(rec, main_of)
             join_people(rec, join)
             rec["speakers"].update(carry_on(rec["speakers"], text[c]))
+            rec["speakers"].update(one_teller(rec["speakers"], text[c]))
             rec["same_names"] = same
             a[c] = rec
     for r in before.values():

@@ -66,3 +66,17 @@ def test_a_paragraph_that_lost_its_opening_mark_stays_in_the_speech():
     paras = ["‘राजन्! सुनिये।", "यह उचित नहीं है।", "‘आप सोचिये।’", "वे चुप रहे।", "‘अच्छा।’"]
     assert E.carry_on({"0": "राम", "2": "राम", "4": "राम"}, paras) == {"1": "राम"}
     assert E.carry_on({"0": "राम", "2": "सीता"}, paras) == {}
+
+
+def test_a_teller_keeps_the_voice_of_the_people_quoted_in_the_story():
+    paras = ["‘मुनिने मुझसे कहा—।", "‘‘राजन्! तुमने क्या किया?’", "‘मैं डर गया।’", "‘आप सोइये।’", "वे सो गये।"]
+    sp = {"0": "दशरथ", "1": "मुनि", "2": "दशरथ", "3": "कौसल्या"}
+    assert E.one_teller(sp, paras) == {"1": "दशरथ"}
+
+
+def test_a_quotation_closed_inside_an_open_speech_does_not_end_it():
+    paras = ["‘उन्होंने कहा—‘भरत! सुनो।’ फिर लक्ष्मण बोले—‘क्यों?", "‘राजाने ठीक नहीं किया।", "‘महाराज! सीता चुप थीं।’"]
+    sp = {"0": "सुमन्त्र", "1": "लक्ष्मण", "2": "सुमन्त्र"}
+    assert E.one_teller(sp, paras) == {"1": "सुमन्त्र"}
+    # a speech that closed, then narration: the next speaker is somebody else
+    assert E.one_teller({"0": "राम", "1": "सीता"}, ["‘चलो’ कहकर राम रुके। सीता बोलीं—।", "‘मैं आती हूँ।’"]) == {}
