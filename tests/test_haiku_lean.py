@@ -573,3 +573,17 @@ def test_haiku_check_replaces_only_the_faulty_sentence():
     assert ok["b", 1]["status"] == "ok" and ok["b", 1]["summary"] == "Jim runs. They arrive."
     bad = asyncio.run(C.check_small(SmallChecker(True), [{**ch, "summary": was}], "medium"))["b", 1]
     assert bad["status"] == "flagged" and bad["was"] == was
+
+
+def test_a_reply_with_a_wrong_bracket_is_mended_not_paid_for_again():
+    good = {"chapters": [{"k": 1, "cast": [["Ann", [], ["a [b] \"c\""]], ["Bob", [], []]]},
+                         {"k": 2, "cast": [["Cy", [], []]]}]}
+    text = json.dumps(good, separators=(",", ":"))
+    first = text.index(',{"k":2')
+    assert L.parse_json_text(text) == good
+    for bad in (text[:first - 2] + text[first - 1:],          # the cast list never closed
+                text[:first] + "]}" + text[first:],           # closed twice
+                text.replace(']],["Bob"', ']]],["Bob"')):     # closed before its last row
+        assert bad != text and L.parse_json_text(bad) == good
+    # cut off: only the complete chapter counts, the run asks for the other again
+    assert [c["k"] for c in L.parse_json_text(text[:-25])["chapters"]] == [1]

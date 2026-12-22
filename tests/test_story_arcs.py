@@ -737,3 +737,19 @@ def test_the_narrator_as_a_speaker_gets_their_name():
     assert insights.name_narrator({1: "the narrator", 2: "Ned Land"}, cast) == {
         1: "Pierre Aronnax", 2: "Ned Land"}
     assert insights.name_narrator({1: "the narrator"}, cast[1:]) == {1: "the narrator"}
+
+
+def test_a_short_first_name_is_the_known_character():
+    cast = [{"name": "Huck Finn", "aliases": []}, {"name": "Tom Sawyer", "aliases": []}]
+    assert insights.canonical_speaker("Huckleberry Finn", cast) == "Huck Finn"
+    assert insights.canonical_speaker("Huck", cast) == "Huck Finn"
+    assert insights.canonical_speaker("Mary Finn", cast) == "Mary Finn"
+    (c,) = insights.guard_names([{"name": "Huckleberry Finn", "facts": []}], {"huckleberry"}, cast)
+    assert c["name"] == "Huck Finn"
+
+
+def test_a_speaker_known_only_by_title_is_kept():
+    words = insights.text_words(["“No,” says the king."])
+    assert insights.speaker_here("the king", words, [])
+    assert insights.guard_speaker("the king", words, set()) == "the king"
+    assert not insights.speaker_here("the queen", words, [])

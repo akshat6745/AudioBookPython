@@ -179,6 +179,9 @@ def canonical_speaker(name: str, cast: list[dict]) -> str:
         return name
     words = set(re.findall(r"[\w'’-]+", low))
     longer = {}
+    short = [c["name"] for c in cast if short_form(c["name"], name)]
+    if len(short) == 1 and low not in {c["name"].lower() for c in cast}:
+        return short[0]
     for c in cast:
         other = set(re.findall(r"[\w'’-]+", c["name"].lower()))
         # "Mrs. Joe Gargery" is Joe's wife: a word naming another person
@@ -649,6 +652,16 @@ def _known_names(cast: list[dict]) -> set[str]:
     return names | {n[4:] for n in names if n.startswith("the ")} | {f"the {n}" for n in names}
 
 
+def short_form(a: str, b: str) -> bool:
+    """"Huck Finn" and "Huckleberry Finn": same last name, and one first name
+    is the start of the other."""
+    x, y = a.lower().split(), b.lower().split()
+    if len(x) != 2 or len(y) != 2 or x[1] != y[1] or x[0] == y[0]:
+        return False
+    s, t = sorted((x[0], y[0]), key=len)
+    return len(s) >= 3 and s.isalpha() and t.startswith(s)
+
+
 def guard_names(characters: list[dict], words: set[str], cast: list[dict]) -> list[dict]:
     """Spoiler guard: every stored name must be in this chapter's text or the
     known cast from earlier chapters. Models fill in names they know from
@@ -661,6 +674,9 @@ def guard_names(characters: list[dict], words: set[str], cast: list[dict]) -> li
     by_name: dict[str, dict] = {}
     for c in characters:
         name = c["name"]
+        if name.lower() not in known:
+            same = [k["name"] for k in cast if short_form(k["name"], name)]
+            name = same[0] if len(same) == 1 else name
         if name.lower() not in known and not alias_grounded(name, words):
             alt = next((a for a in c.get("aliases", []) if alias_grounded(a, words)), "")
             name = alt or name_in_text(name, words)
@@ -678,9 +694,16 @@ def guard_names(characters: list[dict], words: set[str], cast: list[dict]) -> li
     return out
 
 
+def title_here(name: str, words: set[str]) -> bool:
+    """A speaker known only by title ("the king", "the old captain") whom the
+    text calls just that."""
+    toks = [t for t in re.findall(r"[a-z'’-]+", name.lower()) if t not in ("the", "a", "an")]
+    return bool(toks) and not _name_words(name) and all(t in words for t in toks)
+
+
 def guard_speaker(name: str, words: set[str], allowed: set[str]) -> str:
     """The speaker name to store, under the same rule as `guard_names`."""
-    if name.lower() in allowed or alias_grounded(name, words):
+    if name.lower() in allowed or alias_grounded(name, words) or title_here(name, words):
         return name
     return name_in_text(name, words)
 
@@ -690,12 +713,14 @@ def speaker_here(name: str, words: set[str], cast: list[dict]) -> bool:
     the name, or another name of the same character. A king met earlier as
     "Wilhelm von Ormstein" still speaks where the text only says "the King of
     Bohemia". An alias with no capitalised word ("the woman") proves nothing."""
-    if grounded(name, words):
+    if grounded(name, words) or title_here(name, words):
         return True
     low = name.lower()
     for c in cast:
         names = [c["name"], *c.get("aliases", [])]
         if low in {n.lower() for n in names}:
+            if re.search(r"\bnarrator\b", c.get("role") or "", re.I):
+                return True     # a book's "I" speaks in chapters that never name them
             return any(re.search(r"\b(?!The\b)[A-Z]", n)
                        and alias_grounded(n, words) for n in names)
     return False
@@ -1132,7 +1157,8 @@ async def analyse_speakers(
     # chapters; the default voice is better than the wrong one.
     words = text_words(paragraphs)
     allowed = _known_names(cast) | _known_names(characters)
-    speakers = name_narrator(speakers, merged)
+    # "Huck" is the known Huck Finn, also where the text never names him.
+    speakers = {i: canonical_speaker(n, merged) for i, n in name_narrator(speakers, merged).items()}
     teller = told_by(speakers, paragraphs, cast)
     regular = recurring_speakers(speakers, cast)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()

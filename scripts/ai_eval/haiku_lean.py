@@ -64,6 +64,7 @@ class Lean:
     threads: bool = False    # measured: no gain, and worse speakers on Way of Kings (opt in)
     prev_summary: bool = False
     rules: bool = True       # summary mistakes to avoid, and who each known character is
+    one_turn: bool = False   # speakers in the same reply as the story analysis
     events: bool = True      # list the chapter's events before writing its summary
     reask: bool = True       # ask once more for spoken lines the reply skipped
 
@@ -74,6 +75,62 @@ class Lean:
 
 # ── Pure helpers (unit-tested) ───────────────────────────────────────────────
 
+def mend_brackets(text: str) -> str:
+    """One JSON object whose brackets are off by a few, a common slip in long
+    nested replies. Text is never changed. ValueError when the object is cut
+    off inside a string or needs more than three repairs."""
+    out, stack, fixes, i = [], [], 0, 0
+    pair = {"]": "[", "}": "{"}
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            m = re.compile(r'"(?:[^"\\]|\\.)*"', re.S).match(text, i)
+            if not m:
+                raise ValueError("reply cut off")
+            out.append(m[0])
+            i = m.end()
+            continue
+        if ch in "[{":
+            stack.append(ch)
+        elif ch in "]}":
+            if ch == "]" and stack[-2:] == ["{", "["] and re.match(r"\]\s*,\s*\[", text[i:]):
+                i += 1              # a list closed before its last rows (often after every row)
+                continue
+            if stack[-1] != pair[ch]:
+                fixes += 1
+                if ch == "]" or "{" not in stack:
+                    i += 1          # one bracket too many
+                    continue
+                while stack[-1] != "{":
+                    out.append("]")
+                    stack.pop()
+            stack.pop()
+        out.append(ch)
+        i += 1
+        if not stack:
+            break
+    if stack or fixes > 3:
+        raise ValueError("brackets beyond repair")
+    return "".join(out)
+
+
+def mend_story_reply(text: str) -> dict:
+    """A story reply that is not valid JSON, chapter by chapter."""
+    rows = re.search(r'"s"\s*:\s*(\[\s*\[.*?\]\s*\])', text, re.S)
+    body = text[:rows.start()] if rows else text
+    starts = [m.start() for m in re.finditer(r'\{\s*"k"\s*:\s*\d+', body)]
+    if not starts:
+        raise ValueError("no chapters")
+    out = {"chapters": [json.loads(mend_brackets(body[a:b]))
+                        for a, b in zip(starts, starts[1:] + [len(body)])]}
+    if rows:
+        try:
+            out["s"] = json.loads(rows[1])
+        except ValueError:
+            pass            # the speakers are then asked for on their own
+    return out
+
+
 def parse_json_text(text: str) -> dict:
     """The JSON object in a model reply (code fences and stray prose ignored)."""
     t = (text or "").strip()
@@ -81,7 +138,13 @@ def parse_json_text(text: str) -> dict:
     a, b = t.find("{"), t.rfind("}")
     if a < 0 or b < a:
         raise ValueError("no JSON object in reply")
-    out = json.loads(t[a:b + 1])
+    try:
+        out = json.loads(t[a:b + 1])
+    except ValueError as e:
+        try:
+            out = mend_story_reply(t[a:b + 1])
+        except ValueError:
+            raise e from None
     if not isinstance(out, dict):
         raise ValueError("reply is not a JSON object")
     return out
@@ -368,7 +431,7 @@ def system_prompt(ins, lean: Lean) -> str:
         "several marked === Chapter k ===, and asks for the story analysis. "
         + ("Later messages in the same conversation ask who speaks in given paragraphs. "
            if lean.session else "Other messages ask who speaks in given paragraphs. ")
-        + "Reply with JSON only: no prose, no code fences.",
+        + "Reply with JSON only: no prose, no code fences, all on one line without indentation.",
         "STORY ANALYSIS (one entry per chapter, k = its chapter marker number, 1 when there "
         "is a single chapter):\n" + _body(ins.STORY_SYSTEM) + ins.CASTING_SYSTEM
         + "\n- Be complete: list every named person in the text, minor ones too (servants, crew, "
@@ -495,6 +558,7 @@ class Unit:
         self.chs = chs
         self.session = str(uuid.uuid4())
         self.turns = 0
+        self.pre: list | None = None       # speaker rows that came with the story reply
         self.offset: dict[int, int] = {}   # chapter -> first global paragraph number
         n = 0
         for c in chs:
@@ -634,6 +698,8 @@ class LeanRun:
                         if len(str(prod.get("summary") or "").split()) > I.SUMMARY_MAX_WORDS:
                             st["_long"] = True
                     got[k] = st
+                if self.lean.one_turn and isinstance(raw.get("s"), list):
+                    unit.pre = raw["s"]
                 if not got:
                     raise I.InvalidOutput("story: no valid chapter entry"
                                           + (f" ({'; '.join(bad)[:150]})" if bad else ""))
@@ -648,7 +714,14 @@ class LeanRun:
                 text = self.chapter_text(unit, c, None, s)
                 blocks.append(f"=== Chapter {k} ===\n\n{text}" if len(unit.chs) > 1 else text)
             ask = (f"The {len(unit.chs)} chapters." if len(unit.chs) > 1 else "The chapter.")
-            user = "\n\n".join(head + [ask] + blocks + ["Give the story analysis."])
+            want = "Give the story analysis."
+            nums = [unit.gid(c["chapter"], i) for c in unit.chs
+                    for i in I.quoted_paragraphs(c["paragraphs"])] if self.lean.one_turn else []
+            if nums:
+                want += (' In the same object, after "chapters", add "s": the speaker rows, in the '
+                         "speaker reply format, with the names of your cast lists, for paragraphs: "
+                         + ", ".join(map(str, nums)))
+            user = "\n\n".join(head + [ask] + blocks + [want])
             schema = story_schema_wrapper(I, max(expect.values()), self.lean.threads)
             got = await self.call(unit, user, schema, validator(expect), "story")
             await self.shorten(unit, got)
@@ -746,7 +819,7 @@ class LeanRun:
         merged = I.merge_characters([cast, characters])
         words = I.text_words(paragraphs)
         allowed = I._known_names(cast) | I._known_names(characters)
-        raw = I.name_narrator(raw, merged)
+        raw = {i: I.canonical_speaker(n, merged) for i, n in I.name_narrator(raw, merged).items()}
         teller = I.told_by(raw, paragraphs, cast)
         regular = I.recurring_speakers(raw, cast)
         sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items()
@@ -820,6 +893,21 @@ class LeanRun:
                     for i in quoted[c["chapter"]]]
             nturns = -(-len(jobs) // size) if jobs else 0
             per = -(-len(jobs) // nturns) if nturns else 0
+            if unit.pre and jobs:
+                dl, acc = {}, {"bad_rows": 0}
+                try:
+                    got = validator({g for _, g in jobs}, dl, acc)({"s": unit.pre})
+                except I.InvalidOutput:
+                    got = {}
+                if len(got) >= 0.6 * len(jobs):   # else ask for them in turns of their own
+                    nturns = 0
+                    for g, name in got.items():
+                        ch, i = unit.local(g)
+                        raw[ch][i] = name
+                        stats[ch]["returned"] += 1
+                    for g, d in dl.items():
+                        ch, i = unit.local(g)
+                        delivery[ch][i] = d
             for t in range(nturns):
                 chunk = jobs[t * per:(t + 1) * per]
                 allowed = {g for _, g in chunk}
