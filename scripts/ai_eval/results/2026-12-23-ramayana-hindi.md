@@ -72,6 +72,12 @@ narration with a stray opening mark (433, paragraph 19) rightly has no speaker.
 
 All summaries read, none taken back. 1 paragraph of narration had a speaker (479, paragraph 123): removed.
 
+## Uttarakanda, first half: 541-597
+
+1041 spoken paragraphs. Agastya tells most of it, so the slips were in his retelling: 13 stretches relabelled (550, 553, 570,
+572, 575, 591, 596, 597), among them the gods' plea and Kumbhakarna's regret in 550, both given to Brahma. The checker
+gave Rama's account of the Lanka deeds to Agastya in 575; its change was undone. All 57 summaries read.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
