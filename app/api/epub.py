@@ -65,10 +65,13 @@ def _check_epub(content: bytes) -> None:
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as book:
             unpacked = sum(entry.file_size for entry in book.infolist())
+            is_book = "META-INF/container.xml" in book.namelist()
     except zipfile.BadZipFile:
         raise HTTPException(status_code=400, detail="This file isn't a valid EPUB")
     if unpacked > settings.MAX_EPUB_UNPACKED_MB * 1024 * 1024:
         raise HTTPException(status_code=413, detail="This EPUB is too large")
+    if not is_book:
+        raise HTTPException(status_code=400, detail="This file isn't a valid EPUB")
 
 
 # ── EPUB Upload ───────────────────────────────────────────────────────────────
@@ -84,7 +87,7 @@ async def upload_epub(
     Chapter text content → Cloudflare R2 (gzip compressed)
     Images → Supabase (binary blobs, unchanged)
     """
-    if not file.filename.endswith('.epub'):
+    if not (file.filename or "").lower().endswith('.epub'):
         raise HTTPException(status_code=400, detail="File must be an EPUB file")
     if (file.size or 0) > settings.MAX_EPUB_MB * 1024 * 1024:
         raise HTTPException(
@@ -97,9 +100,16 @@ async def upload_epub(
         _check_epub(content)
         # Parse is CPU/IO heavy and fully synchronous — keep the event loop free.
         loop = asyncio.get_running_loop()
-        novel, chapters, images, cover_image = await loop.run_in_executor(
-            None, parse_epub_content, content
-        )
+        try:
+            novel, chapters, images, cover_image = await loop.run_in_executor(
+                None, parse_epub_content, content
+            )
+        except Exception as e:
+            logger.error("EPUB could not be parsed", error=str(e))
+            raise HTTPException(
+                status_code=400,
+                detail="We couldn't read this EPUB. The file may be damaged.",
+            )
 
         # ── Resolve user_id from the authenticated caller ─────────────────────
         # Looked up rather than taken from the token's `sub`: this becomes a
