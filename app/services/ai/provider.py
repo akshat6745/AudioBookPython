@@ -47,6 +47,32 @@ class ProviderDisabled(ProviderError):
     """The provider can't be used with the current config."""
 
 
+class RateLimited(ProviderError):
+    """The model refused because of too many requests. `daily`: the day's
+    allowance is used up. `retry_after`: seconds it asked us to wait, if said."""
+
+    def __init__(self, message: str, daily: bool = False, retry_after: Optional[float] = None):
+        super().__init__(message)
+        self.daily, self.retry_after = daily, retry_after
+
+
+_RETRY_IN = re.compile(r'"retryDelay":\s*"([\d.]+)s"|retry in ([\d.]+)s', re.I)
+
+
+def rate_limited(resp: httpx.Response) -> RateLimited:
+    """Reads Gemini's refusal (quotaId "...PerDay..." / "...PerMinute...",
+    retryDelay "12s") and the standard Retry-After header. Without details it
+    counts as a short overload."""
+    m = _RETRY_IN.search(resp.text)
+    wait = (m.group(1) or m.group(2)) if m else resp.headers.get("retry-after")
+    try:
+        seconds = float(wait) if wait else None
+    except ValueError:   # Retry-After may be a date
+        seconds = None
+    return RateLimited(f"chat model HTTP {resp.status_code}: {resp.text[:200]}",
+                       daily="PerDay" in resp.text, retry_after=seconds)
+
+
 class InsightsProvider(Protocol):
     name: str
     model: str
@@ -197,6 +223,8 @@ class OpenAICompatChat:
         finally:
             if self._http is None:
                 await http.aclose()
+        if resp.status_code in (429, 503):
+            raise rate_limited(resp)
         if resp.status_code != 200:
             raise ProviderError(f"chat model HTTP {resp.status_code}: {resp.text[:200]}")
         data = resp.json()

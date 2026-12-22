@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     # day. 0 makes Ask Pro-only. Cached answers don't count. Recaps stay free.
     AI_ASK_DAILY_LIMIT: int = 10
     AI_FREE_ASK_DAILY_LIMIT: int = 5
+    # Requests a minute to the chat model, all users together: keep it just
+    # under the model's own limit (Gemini's free tier: 15). 0 = no limit.
+    AI_CHAT_REQUESTS_PER_MINUTE: int = 0
+    # Questions a minute from one user, unlimited users too. 0 = no limit.
+    AI_ASKS_PER_MINUTE_PER_USER: int = 3
     # Usernames with no per-user daily cap (the owner), comma-separated.
     # The app-wide AI budget still applies to them.
     AI_UNLIMITED_USERS: str = ""

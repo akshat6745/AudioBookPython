@@ -256,12 +256,25 @@ async def ai_ask(request: AskRequest, caller: AuthenticatedUser = Depends(get_cu
             history=[t.model_dump() for t in request.history],
             read_paragraphs=_read_paragraphs, daily_limit=limit,
             embed=get_embed_provider(), spoilers=request.spoilers,
+            per_minute=settings.AI_ASKS_PER_MINUTE_PER_USER,
         )
     except ask_service.QuotaExceeded:
         if plan != "pro":
             raise HTTPException(status_code=402, detail=FREE_ASKS_USED.format(n=limit))
         raise HTTPException(status_code=429,
                             detail="That's all the questions for today. Back tomorrow!")
+    except ask_service.AskingTooFast:
+        raise HTTPException(status_code=429, headers={"Retry-After": "30"},
+                            detail="That's a lot of questions at once. Please try again in a "
+                                   "minute.")
+    except ask_service.Busy:
+        raise HTTPException(status_code=503, headers={"Retry-After": "60"},
+                            detail="Lots of people are asking right now. Please try again in a "
+                                   "minute.")
+    except ask_service.DailyAllowanceUsedUp:
+        raise HTTPException(status_code=503,
+                            detail="Story questions are used up for today. Please try again "
+                                   "tomorrow.")
     except ask_service.BudgetUsedUp:
         raise HTTPException(status_code=503,
                             detail="Story questions are resting for now: everyone's questions "

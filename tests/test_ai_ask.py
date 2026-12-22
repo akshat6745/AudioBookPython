@@ -73,6 +73,7 @@ def env(monkeypatch):
     monkeypatch.setattr(ai_api, "_read_paragraphs", lambda key: tuple(TEXT[int(key[1:])]))
     monkeypatch.setattr(settings, "AI_FEATURES", "recap,ask", raising=False)
     monkeypatch.setattr(settings, "AI_ASK_DAILY_LIMIT", 10, raising=False)
+    monkeypatch.setattr(settings, "AI_ASKS_PER_MINUTE_PER_USER", 0)  # tests/test_ai_rate.py
     return d1, chat
 
 

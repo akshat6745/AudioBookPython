@@ -20,12 +20,18 @@ import hashlib
 from array import array
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+import structlog
+
+from app.core.settings import settings
 from app.services.ai import arcs, budget
 from app.services.ai.insights import ITALIC_LABEL, italic_set, mark_italic, merge_characters  # noqa: F401
-from app.services.ai.provider import ChatProvider
+from app.services.ai.provider import ChatProvider, RateLimited
+
+logger = structlog.get_logger()
 
 # Only the most recent chapters are indexed for search; older ones are still
 # covered by their summaries. Keeps the first question on a long web novel fast.
@@ -116,6 +122,18 @@ class QuotaExceeded(Exception):
 
 class ModelUnavailable(Exception):
     pass
+
+
+class Busy(ModelUnavailable):
+    """Too many questions this minute, all users together."""
+
+
+class DailyAllowanceUsedUp(ModelUnavailable):
+    """The model's own daily limit is reached, for everyone."""
+
+
+class AskingTooFast(Exception):
+    """This user's questions a minute."""
 
 
 class BudgetUsedUp(ModelUnavailable):
@@ -880,6 +898,63 @@ async def asks_today(ai_db, user_id: str) -> int:
     return int(rows[0]["asks"]) if rows else 0
 
 
+RATE_WINDOW = 60.0
+# Longest a question waits for a free place before the "try again" message.
+MAX_BUSY_WAIT = 8.0
+
+
+async def reserve_call(ai_db, user_id: str, per_user: int) -> Optional[float]:
+    """Count one request to the model against the last minute, across workers.
+    None = go ahead; otherwise the seconds until a place is free. Raises
+    AskingTooFast for the user's own limit (`per_user` 0 = not checked)."""
+    total = settings.AI_CHAT_REQUESTS_PER_MINUTE
+    if total <= 0 and per_user <= 0:
+        return None
+    now = time.time()
+    since = now - RATE_WINDOW
+    try:
+        await ai_db.execute("DELETE FROM ai_calls WHERE at <= ?", [since])
+        # One statement, so two workers can't both take the last place.
+        done = await ai_db.execute(
+            "INSERT INTO ai_calls (at, user_id) SELECT ?, ? "
+            "WHERE (? <= 0 OR (SELECT COUNT(*) FROM ai_calls WHERE at > ?) < ?) "
+            "AND (? <= 0 OR (SELECT COUNT(*) FROM ai_calls WHERE at > ? AND user_id = ?) < ?)",
+            [now, user_id, total, since, total, per_user, since, user_id, per_user])
+        if done.get("changes"):
+            return None
+        rows = await ai_db.query("SELECT at, user_id FROM ai_calls WHERE at > ? ORDER BY at", [since])
+    except Exception as e:  # noqa: BLE001  (no ai_calls table yet: the model's own limit still holds)
+        logger.warning("Ask rate not counted", error=f"{type(e).__name__}: {e}")
+        return None
+    if per_user > 0 and sum(r["user_id"] == user_id for r in rows) >= per_user:
+        raise AskingTooFast()
+    if len(rows) < total:   # a place came free meanwhile
+        return 0.0
+    return max(rows[len(rows) - total]["at"] + RATE_WINDOW - now, 0.0)
+
+
+async def ask_model(chat, ai_db, user_id: str, per_user: int, system: str,
+                    messages: list[dict], max_tokens: int):
+    """The model's answer. When the minute is full, waits once if a place is
+    free soon; after that Busy."""
+    for attempt in (1, 2):
+        wait = await reserve_call(ai_db, user_id, per_user if attempt == 1 else 0)
+        if wait is None:
+            try:
+                return await chat.chat(system, messages, max_tokens)
+            except RateLimited as e:
+                logger.warning("chat model refused: too many requests", daily=e.daily,
+                               retry_after=e.retry_after, error=str(e))
+                if e.daily:
+                    raise DailyAllowanceUsedUp(str(e)) from e
+                wait = e.retry_after
+            except Exception as e:  # noqa: BLE001
+                raise ModelUnavailable(str(e)) from e
+        if attempt == 2 or wait is None or wait > MAX_BUSY_WAIT:
+            raise Busy("too many questions this minute")
+        await asyncio.sleep(wait + 0.2)
+
+
 async def analysis_stamp(ai_db, novel_id: str) -> str:
     """Changes when a book's stored analysis does (a merge while answering)."""
     parts = []
@@ -895,7 +970,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
               pos: Position, question: str, history: list[dict],
               read_paragraphs: Callable[[str], Any], daily_limit: int,
               use_cache: bool = True, embed=None, big_picture: bool = True,
-              spoilers: bool = False) -> Answer:
+              spoilers: bool = False, per_minute: int = 0) -> Answer:
     """`pos` is where the listener is. Everything the model sees comes from
     before `view`: `pos` itself, or the end of the book when they turned
     spoilers on. The lines just heard always come from `pos`."""
@@ -981,13 +1056,10 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     messages.append({"role": "user", "content": packet})
     if not await budget.can_spend(ai_db, getattr(chat, "name", "")):
         raise BudgetUsedUp("AI budget for this period is used up")
-    try:
-        system = (BIG_SPOILER_SYSTEM if big else SPOILER_SYSTEM) if spoilers else (
-            BIG_SYSTEM if big else SYSTEM)
-        text, usage = await chat.chat(system, messages,
-                                      BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
-    except Exception as e:  # noqa: BLE001
-        raise ModelUnavailable(str(e)) from e
+    system = (BIG_SPOILER_SYSTEM if big else SPOILER_SYSTEM) if spoilers else (
+        BIG_SYSTEM if big else SYSTEM)
+    text, usage = await ask_model(chat, ai_db, user_id, per_minute, system, messages,
+                                  BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
 
     await budget.record(ai_db, usage)
     await ai_db.execute(

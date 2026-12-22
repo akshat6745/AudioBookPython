@@ -21,6 +21,8 @@ services:
       # The AI tables (docs/AI_DATABASE.md). To go back to the ones in D1, put
       # an empty `AI_DB_PATH=` line in .env and run `up -d` again.
       - AI_DB_PATH=${AI_DB_PATH-/data/ai/ai.sqlite}
+      # One under the Gemini free tier's 15 a minute. Raise it with billing on.
+      - AI_CHAT_REQUESTS_PER_MINUTE=${AI_CHAT_REQUESTS_PER_MINUTE-14}
     volumes:
       - ai_data:/data/ai
     expose:
