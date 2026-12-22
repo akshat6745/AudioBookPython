@@ -6,12 +6,13 @@ not a replacement for a shared limiter or Cloud Armor at larger scale.
 """
 
 import asyncio
+import ipaddress
 import math
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 
 from app.api.deps import AuthenticatedUser, get_current_user
 
@@ -73,5 +74,41 @@ def rate_limit(
             window_seconds=window_seconds,
         )
         return caller
+
+    return dependency
+
+
+def client_address(request: Request) -> str:
+    """The caller's address, as the reverse proxy saw it.
+
+    Only the last X-Forwarded-For entry counts: Caddy writes that one, while
+    anything before it came from the client and could be made up. An IPv6
+    caller is its /64, since one connection gets that whole block.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    address = forwarded.split(",")[-1].strip() or (
+        request.client.host if request.client else "unknown"
+    )
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+def rate_limit_by_address(
+    scope: str, *, limit: int, window_seconds: int
+) -> Callable[..., None]:
+    """Build a dependency that limits callers who have no account yet."""
+
+    async def dependency(request: Request) -> None:
+        await limiter.check(
+            scope=scope,
+            subject=client_address(request),
+            limit=limit,
+            window_seconds=window_seconds,
+        )
 
     return dependency

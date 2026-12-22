@@ -57,6 +57,23 @@ class Settings(BaseSettings):
     DOWNLOAD_RATE_LIMIT_REQUESTS: int = 5
     DOWNLOAD_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
+    # Sign-ups from one address (IPv6: one /64). Counted per server process,
+    # like every rate_limit, so two workers allow up to twice this.
+    REGISTER_RATE_LIMIT_REQUESTS: int = 10
+    REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
+
+    # EPUB uploads: per user, the file itself, and what it unpacks to (the
+    # parser holds the whole book in memory). The Caddyfile caps request
+    # bodies too; keep its max_size above MAX_EPUB_MB.
+    UPLOAD_RATE_LIMIT_REQUESTS: int = 10
+    UPLOAD_RATE_LIMIT_WINDOW_SECONDS: int = 3600
+    MAX_EPUB_MB: int = 60
+    MAX_EPUB_UNPACKED_MB: int = 200
+
+    # Usernames allowed to manage every book's cover, comma-separated.
+    # Empty = nobody.
+    ADMIN_USERS: str = ""
+
     # AI features (docs: AudiobookAppFlutter/docs/AI_FEATURES_PLAN.md).
     # Comma list of recap,ask,voices,ambience; empty = everything off.
     AI_FEATURES: str = ""

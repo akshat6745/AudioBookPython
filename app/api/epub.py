@@ -5,9 +5,12 @@ from PIL import Image
 import hashlib
 import io
 import time
+import zipfile
 from typing import Optional
 from fastapi.responses import Response
-from app.api.deps import AuthenticatedUser, get_current_user
+from app.api.deps import AuthenticatedUser, get_current_user, is_admin, require_admin
+from app.core.rate_limit import rate_limit
+from app.core.settings import settings
 from app.models.schemas import NovelUploadResponse, ImageInfo, NovelImagesResponse
 from app.services.epub_parser import parse_epub_content
 from app.core.supabase_client import get_supabase_client   # still used for epub_images only
@@ -31,6 +34,12 @@ import structlog
 router = APIRouter()
 logger = structlog.get_logger()
 
+_upload_rate_limit = rate_limit(
+    "upload",
+    limit=settings.UPLOAD_RATE_LIMIT_REQUESTS,
+    window_seconds=settings.UPLOAD_RATE_LIMIT_WINDOW_SECONDS,
+)
+
 # Cache slug → Supabase novel UUID. Mapping is effectively immutable per novel,
 # so an unbounded dict is fine in practice (one entry per novel).
 _slug_uuid_cache: dict[str, str] = {}
@@ -51,12 +60,23 @@ def _resolve_supabase_novel_id(supabase, novel_id: str) -> Optional[str]:
     return None
 
 
+def _check_epub(content: bytes) -> None:
+    """Refuse a file that is not an EPUB, or would not fit in memory unpacked."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as book:
+            unpacked = sum(entry.file_size for entry in book.infolist())
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="This file isn't a valid EPUB")
+    if unpacked > settings.MAX_EPUB_UNPACKED_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="This EPUB is too large")
+
+
 # ── EPUB Upload ───────────────────────────────────────────────────────────────
 
 @router.post("/upload-epub", response_model=NovelUploadResponse)
 async def upload_epub(
     file: UploadFile,
-    caller: AuthenticatedUser = Depends(get_current_user),
+    caller: AuthenticatedUser = Depends(_upload_rate_limit),
 ):
     """
     Upload and parse an EPUB file.
@@ -66,9 +86,15 @@ async def upload_epub(
     """
     if not file.filename.endswith('.epub'):
         raise HTTPException(status_code=400, detail="File must be an EPUB file")
+    if (file.size or 0) > settings.MAX_EPUB_MB * 1024 * 1024:
+        raise HTTPException(
+            status_code=413,
+            detail=f"This EPUB is too large. The limit is {settings.MAX_EPUB_MB} MB.",
+        )
 
     try:
         content = await file.read()
+        _check_epub(content)
         # Parse is CPU/IO heavy and fully synchronous — keep the event loop free.
         loop = asyncio.get_running_loop()
         novel, chapters, images, cover_image = await loop.run_in_executor(
@@ -347,7 +373,7 @@ async def get_novel_cover(
 
 
 @router.post("/generate-all-covers")
-async def generate_all_covers(caller: AuthenticatedUser = Depends(get_current_user)):
+async def generate_all_covers(caller: AuthenticatedUser = Depends(require_admin)):
     """Generate and cache cover images for all novels that don't have one yet."""
     try:
         d1 = get_d1_client()
@@ -401,7 +427,8 @@ async def upload_novel_cover(
         if not rows:
             raise HTTPException(status_code=404, detail="Novel not found")
         owner_id = rows[0].get("user_id")
-        if owner_id is not None and owner_id != caller_user_id:
+        owns_it = owner_id is not None and owner_id == caller_user_id
+        if not owns_it and not is_admin(caller):
             raise HTTPException(status_code=403, detail="Not authorized to modify this novel's cover")
 
         image_bytes = await file.read()
@@ -435,7 +462,7 @@ async def upload_novel_cover(
 @router.post("/upload-covers")
 async def bulk_upload_covers(
     files: list[UploadFile],
-    caller: AuthenticatedUser = Depends(get_current_user),
+    caller: AuthenticatedUser = Depends(require_admin),
 ):
     """
     Bulk upload cover images. Each file must be named {novel-slug}.jpg or {novel-slug}.png.

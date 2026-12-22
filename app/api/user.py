@@ -25,6 +25,7 @@ from app.core.passwords import (
     verify_legacy_plaintext,
     verify_password,
 )
+from app.core.rate_limit import rate_limit_by_address
 from app.core.settings import settings
 from app.api.novels import resolve_novel_id
 from app.services.ai import config as ai_config, jobs as ai_jobs
@@ -33,6 +34,12 @@ import structlog
 
 logger = structlog.get_logger()
 router = APIRouter()
+
+_register_rate_limit = rate_limit_by_address(
+    "register",
+    limit=settings.REGISTER_RATE_LIMIT_REQUESTS,
+    window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+)
 
 # Generic, non-enumerating message for every failed credential check.
 _INVALID_CREDENTIALS = "Invalid username or password"
@@ -175,7 +182,7 @@ async def user_login(request: UserLoginRequest):
     raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
 
 
-@router.post("/register")
+@router.post("/register", dependencies=[Depends(_register_rate_limit)])
 async def register_user(request: UserRegisterRequest):
     username = request.username.strip()
     if not username:
@@ -662,7 +669,7 @@ _PRIVACY_HTML = """<!doctype html>
 </head>
 <body>
   <h1>Privacy Policy — Speaking Books</h1>
-  <p><strong>Effective Date:</strong> November 2026</p>
+  <p><strong>Effective Date:</strong> December 2026</p>
   <p>Speaking Books ("we", "our", or "the app") is an audiobook and e-book reader with paragraph-level text-to-speech playback.</p>
 
   <h2>1. Information We Collect</h2>
@@ -674,10 +681,17 @@ _PRIVACY_HTML = """<!doctype html>
   <h2>2. How We Use Your Information</h2>
   <p>Your information is used solely to authenticate your account, display your library, synchronize reading progress, and provide text-to-speech audio playback. We do not sell, rent, or share your personal data with third parties for advertising or marketing.</p>
 
-  <h2>3. Data Security</h2>
+  <h2>3. AI Features and Voices</h2>
+  <ul>
+    <li><strong>Ask the book:</strong> When you ask a question, we send it, your recent questions and answers, and related passages from the book to Google's Gemini service, which writes the answer. Your username is not sent. Google may use this text to improve its products, so please don't include personal information in a question.</li>
+    <li><strong>Real-time voices:</strong> The text being read aloud is sent to Microsoft's online speech service, which returns the audio.</li>
+    <li><strong>AI-generated content:</strong> Voices, recaps, character lists and answers are made by AI and can be wrong.</li>
+  </ul>
+
+  <h2>4. Data Security</h2>
   <p>All network traffic between the app and our servers is encrypted over HTTPS (TLS). Passwords are stored using industry-standard bcrypt hashing, and session tokens are stored in platform-secure storage (Android Keystore).</p>
 
-  <h2>4. Account &amp; Data Deletion</h2>
+  <h2>5. Account &amp; Data Deletion</h2>
   <div class="card">
     <p>You can permanently delete your account and all associated reading progress at any time:</p>
     <ul>
