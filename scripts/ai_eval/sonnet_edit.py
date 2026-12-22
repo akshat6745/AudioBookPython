@@ -46,6 +46,9 @@ events: for each chapter the 6-10 things a listener must know afterwards, in ord
 Reply with JSON only, on one line, no code fences: {"e":[[<chapter>,<paragraph>,"<event>"],...],"s":[[<chapter>,<paragraph>,"<name>"],...]}"""
 
 
+PEOPLE = """People of this book, from a reference list, with other names they go by. Call them by the first name given here when naming a speaker or the cast. The list says nothing about who is in these chapters, and a name the text has not used yet stays out of anything a listener reads."""
+
+
 def words(t):
     return t.split()
 
@@ -59,6 +62,15 @@ def clip(p, n):
 
 
 TITLES = {"the", "a", "an", "of", "mr", "mrs", "miss", "sir", "lady", "lord", "monsieur", "madame", "young", "old", "little"}
+
+
+HE, SHE = {"mr", "monsieur", "sir", "lord", "citizen"}, {"mrs", "miss", "madame", "lady", "citizeness", "mademoiselle"}
+
+
+def clash(a, b):
+    """A man's title and a woman's: Monsieur Defarge is not Citizeness Defarge."""
+    a, b = ({w for w in re.findall(r"\w+", n.lower())} for n in (a, b))
+    return bool(a & HE and b & SHE or a & SHE and b & HE)
 
 
 def pair_names(a, b, chapters):
@@ -77,11 +89,12 @@ def pair_names(a, b, chapters):
             for k2, v2 in sb.items():
                 if v2 != v and k in sa and sa.get(k2) == sa[k]:
                     beside[v][sa[k]].add(v2)
-    out = {}
+    out, listed = {}, {x["name"] for c in chapters for x in a[c].get("characters") or []}
     for v, cnt in m.items():
         top, n = cnt.most_common(1)[0]
         apart = any(not bare(v) & bare(o) for o in beside[v][top]) and not bare(v) & bare(top)
-        if n >= 0.6 * sum(cnt.values()) and (n >= 3 or v.lower() == top.lower()) and not apart:
+        if n >= 0.6 * sum(cnt.values()) and (n >= 3 or v.lower() == top.lower()) and not apart and not clash(v, top) \
+                and (v == top or v not in listed):   # A knows both names as two people
             out[v] = top
     return out
 
@@ -152,6 +165,17 @@ def packet(ch, a, b, paras, names, seen=()):
     notes = ["reader 1: " + "; ".join(f"{e[0]} {e[1]}" for e in a.get("events") or [] if len(e) == 2),
              "reader 2: " + "; ".join(f"{e[0]} {e[1]}" for e in b.get("events") or [] if len(e) == 2)]
     return f"=== Chapter {ch} ===\n" + "\n".join(notes) + "\n\n" + "\n".join(lines), doubt
+
+
+def people_note(lines, text):
+    """(prompt text, main names) of a reference list; a name the book never uses is left out."""
+    rows, names = [], set()
+    for x in filter(None, map(str.strip, lines.splitlines())):
+        m = re.match(r"([^:(]+?) *(?:\((.*?)\))?: *(.*)", x)
+        also = [n for n in re.split(r", *", m[2] or "") if n and n in text]
+        names.add(m[1])
+        rows.append(m[1] + (f" ({', '.join(also)})" if also else "") + f": {m[3]}")
+    return (PEOPLE + "\n" + "\n".join(rows) + "\n\n") if rows else "", names
 
 
 def keep_settled(group, settled, text, cast=(), often=5):
@@ -284,7 +308,7 @@ def join_people(rec, join):
         rec["characters"] = list(cast.values())
 
 
-def second_read(model, a, text, todo, effort):
+def second_read(model, a, text, todo, effort, people=""):
     """Events and speakers, from the full text: {chapter: {"speakers": ..., "events": ...}}."""
     packs, cur, n = [], [], 0
     for c in todo:
@@ -300,7 +324,7 @@ def second_read(model, a, text, todo, effort):
 
     def run(pack):
         want = {c: sorted(quoted(text[c]) + inside(text[c])) for c in pack}
-        user = cast_list([a[c] for c in pack], {}) + "\n\n" + "\n\n".join(
+        user = people + cast_list([a[c] for c in pack], {}) + "\n\n" + "\n\n".join(
             f"=== Chapter {c} ===\n" + "\n".join(f"[{i}] {p}" for i, p in enumerate(text[c])) for c in pack)
         user += "\n\nParagraphs asked for:\n" + "\n".join(
             f"chapter {c}: {', '.join(map(str, w))}" for c, w in want.items() if w)
@@ -370,6 +394,7 @@ def main():
     ap.add_argument("--first", type=int, default=0), ap.add_argument("--last", type=int, default=10**6)
     ap.add_argument("--earlier", help="finished records of the chapters before --first: their people "
                     "join the cast list, and a name learnt now is put into them too")
+    ap.add_argument("--people", help="reference list of the book's people (scripts/ai_eval/people/BOOK.txt)")
     ap.add_argument("--dry", action="store_true")
     o = ap.parse_args()
     os.environ.setdefault("EVAL_INPUT_ROOT", os.path.join(HERE, "..", "..", "downloads", "ai_eval", "qwen4ar", "input"))
@@ -390,9 +415,13 @@ def main():
     text = {r["chapter"]: r["paragraphs"] for r in map(json.loads, open(o.chapters, encoding="utf-8"))
             if r["book"] == book}
     todo = [c for c in sorted(a) if a[c].get("story") and (c in b or o.b == "second")]
+    people, listed = "", set()
+    if o.people:
+        with open(o.people, encoding="utf-8") as f:
+            people, listed = people_note(f.read(), " ".join(p for c in text for p in text[c]))
     read = []
     if o.b == "second":
-        b, read = second_read(o.reader, a, text, todo, o.effort)
+        b, read = second_read(o.reader, a, text, todo, o.effort, people)
         with open(o.out + ".second", "w", encoding="utf-8") as f:   # can be passed as B in a rerun
             f.writelines(json.dumps({"chapter": c, **b[c]}, ensure_ascii=False) + "\n" for c in sorted(b))
     names = pair_names(a, b, todo)
@@ -418,7 +447,7 @@ def main():
         n += k
     if cur:
         packs.append(cur)
-    prompts = [cast_list([x for c, _, _ in p for x in (a[c], b[c])], names)
+    prompts = [people + cast_list([x for c, _, _ in p for x in (a[c], b[c])], names)
                + earlier_people({**before, **{c: a[c] for c in todo if c < p[0][0]}}, text) + "\n\n"
                + "\n\n".join(t for _, t, _ in p) for p in packs]
     asked = sum(len(d) for p in packs for _, _, d in p)
@@ -455,7 +484,9 @@ def main():
     settled = {v for r in before.values() for v in (r.get("speakers") or {}).values()}
     so_far = " ".join(p for c in sorted(text) if c <= max(todo) for p in text[c])
     cast = {x["name"] for r in (*a.values(), *before.values()) for x in r.get("characters") or []}
-    same = [keep_settled(g, settled, so_far, cast) for g in same]
+    same = [[n] + [x for x in g if x != n] if (n := next((x for x in g if x in listed), None))
+            else keep_settled(g, settled, so_far, cast) for g in same]
+    same = [g for g in ([g[0]] + [x for x in g[1:] if not clash(g[0], x)] for g in same) if len(g) > 1]
     join = {x: g[0] for g in same for x in g[1:]}      # one call's finding holds for the whole book
     join = {x: join.get(m, m) for x, m in join.items() if join.get(m, m) != x}
     for p, (r, _) in zip(packs, res):

@@ -91,3 +91,20 @@ def test_a_quote_inside_narration_is_asked_only_when_the_reads_disagree():
     paras = ["He cried, “Down!”", "The sign said “Bank”."]
     a = {"speakers": {"0": "Defarge", "1": "Defarge"}}
     assert S.doubtful(a, {"speakers": {"0": "the crowd"}}, paras, {}) == {0: ["Defarge", "the crowd"]}
+
+
+def test_people_note_keeps_only_names_the_book_uses():
+    note, names = S.people_note("Miss Darcy (Georgiana Darcy, Gigi): Mr. Darcy's sister\nMr. Bennet: father\n",
+                                "Georgiana Darcy and Mr. Bennet and Miss Darcy")
+    assert "Miss Darcy (Georgiana Darcy): Mr. Darcy's sister" in note and "Gigi" not in note
+    assert names == {"Miss Darcy", "Mr. Bennet"}
+
+
+def test_husband_and_wife_are_not_one_person():
+    a = {1: {"speakers": {str(i): "Citizeness Defarge" for i in range(5)}}}
+    b = {1: {"speakers": {str(i): "Monsieur Defarge" for i in range(5)}}}
+    assert S.pair_names(a, b, [1]) == {}
+    assert S.clash("Mr. Bennet", "Mrs. Bennet") and not S.clash("Mr. Darcy", "Fitzwilliam Darcy")
+    a[1]["characters"] = [{"name": "Defarge"}, {"name": "Citizeness Defarge"}]
+    b[1]["speakers"] = {str(i): "Defarge" for i in range(5)}
+    assert S.pair_names(a, b, [1]) == {}
