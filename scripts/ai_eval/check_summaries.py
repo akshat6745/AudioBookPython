@@ -271,6 +271,8 @@ async def amain(a) -> None:
         for r in recs:
             c = done.get((r["book"], r["chapter"]))
             if c:
+                if [x.get("summary") for x in r.get("sections") or []] == [r["summary"]]:
+                    r = {**r, "sections": [{**r["sections"][0], "summary": c["summary"]}]}   # one section: same words
                 r = {**r, "summary": c["summary"],
                      "summary_check": {k: v for k, v in c.items() if k != "summary"}}
             f.write(json.dumps(r, ensure_ascii=False) + "\n")

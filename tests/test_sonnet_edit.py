@@ -66,3 +66,12 @@ def test_a_speaker_missing_from_the_cast_gets_the_earlier_row():
 
 def test_a_bracket_slip_is_mended_not_paid_for_again():
     assert S.parse('{"same":[],"c":[[3,"One [a] two.",[],[]],[4,"Three.",[],[]]}')["c"][1][0] == 4
+
+
+def test_a_settled_name_gives_way_only_to_one_the_book_uses():
+    text = "Lucie smiled. " * 6 + "I am Ernest Defarge. " + "Speak, Jacques! " * 6 + "It struck five."
+    settled = {"Miss Manette", "Monsieur Defarge", "the mender of roads"}
+    keep = lambda *g: S.keep_settled(list(g), settled, text, {"Jacques One", "Lucie Manette"})[0]
+    assert keep("Lucie Manette", "Miss Manette") == "Lucie Manette"
+    assert keep("Ernest Defarge", "Monsieur Defarge") == "Monsieur Defarge"
+    assert keep("Jacques Five", "the mender of roads") == "the mender of roads"

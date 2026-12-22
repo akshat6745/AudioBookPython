@@ -128,6 +128,21 @@ def packet(ch, a, b, paras, names, seen=()):
     return f"=== Chapter {ch} ===\n" + "\n".join(notes) + "\n\n" + "\n".join(lines), doubt
 
 
+def keep_settled(group, settled, text, cast=(), often=5):
+    """Earlier chapters' name for somebody stays, unless the better one brings a
+    name the book really uses: Lucie Manette, not Ernest Defarge (said once) or
+    Jacques Five (a name shared with others in the cast)."""
+    old = next((n for n in group if n in settled), None)
+    if not old or old == group[0]:
+        return group
+    low, had = set(re.findall(r"\b[a-z]{3,}\b", text)), set(old.lower().split())
+    had |= {w for n in cast if n not in group for w in n.lower().split()}
+    new = [w for w in re.findall(r"\b[A-Z][a-z]{2,}\b", group[0]) if w.lower() not in had | low]
+    if any(len(re.findall(rf"\b{w}\b", text)) >= often for w in new):
+        return group
+    return [old] + [n for n in group if n != old]
+
+
 def later_names(text):
     """{chapter: names the book first uses after it}: words written with a capital
     inside a sentence and never without one."""
@@ -139,6 +154,7 @@ def later_names(text):
                 first.setdefault(w, c)
     inside = {w for c in text for p in text[c] for w in re.findall(r"(?<=[a-z,] )[A-Z][a-z]{2,}\b", p)}
     names = {w: c for w, c in first.items() if w in inside and w.lower() not in low}
+    names = {w: first.get(w[:-1], c) if w.endswith("s") else c for w, c in names.items()}   # the Defarges
     return {c: {w for w, k in names.items() if k > c} for c in text}
 
 
@@ -409,6 +425,10 @@ def main():
     done, kept = 0, []
     same = [g for r, _ in res for g in (r or {}).get("same", [])
             if isinstance(g, list) and len(g) > 1 and all(isinstance(x, str) for x in g)]
+    settled = {v for r in before.values() for v in (r.get("speakers") or {}).values()}
+    so_far = " ".join(p for c in sorted(text) if c <= max(todo) for p in text[c])
+    cast = {x["name"] for r in (*a.values(), *before.values()) for x in r.get("characters") or []}
+    same = [keep_settled(g, settled, so_far, cast) for g in same]
     join = {x: g[0] for g in same for x in g[1:]}      # one call's finding holds for the whole book
     join = {x: join.get(m, m) for x, m in join.items() if join.get(m, m) != x}
     for p, (r, _) in zip(packs, res):

@@ -137,4 +137,11 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
 - Names: Sonnet sees who spoke earlier, with the words that first described them. It joined "the wild-looking woman" (Dover) to Miss Pross (Soho). Words the book first uses later are found by code and held back in summaries and sections. A joined name still shows on earlier speaker lines.
 - A wrong bracket made one call run twice; brackets are now mended.
 - Summaries: 12 of 15 passed the check, 3 repaired, all read by hand.
-- Cost per 100k words: first read $0.18, second read and edit $0.33, check $0.16: $0.67 in all.
+- Cost per 100k words: first read $0.18, second read $0.08, edit $0.33, check $0.16: about $0.74 in all (first noted as $0.67, without the second read).
+
+### Chapters 18-27 (27.8k words)
+- Speakers: all 468 lines opening with speech read by hand (long lines clipped), none wrong or blank. 1 narrative paragraph with a quote inside was wrong (22/12: the crowd's shouts given to young Jerry), fixed by hand.
+- Names: Sonnet swapped settled names for ones the book hardly uses (Ernest Defarge, Jeremiah Cruncher, Jacques Five). `keep_settled` now keeps the earlier name unless the new one brings a name used 5 times or more and not shared with others in the cast. Applied to these chapters by script; the edit call was not repeated.
+- Summaries: 8 of 10 passed, 2 repaired (one false statement each), all read by hand. A chapter with a single section now gets the repaired summary as its section note too (chapter 16 had kept the old one).
+- Cost per 100k words: $0.15 + $0.08 + $0.33 + $0.13 = $0.70.
+- The book copy holds 16 stray page marks as paragraphs ("0403m"), left from pictures.
