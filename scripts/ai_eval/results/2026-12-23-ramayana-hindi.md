@@ -54,3 +54,13 @@ plainly confirm:
   already dead (253, 269; he dies in 270).
 - **Cost**: $1.14; 5-hour window 44% to 52%, week 80% to 81%.
 - Reviewed so far: 83-277 (195 of 653).
+
+## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
+
+Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
+
+- **Jane Eyre 11-41** (159k words, 2,666 spoken paragraphs): no wrong speaker found. Checker changed 12 summaries, 1 taken
+  back (30). $1.24.
+- **Crime and Punishment 9-43** (175k words, 2,731 spoken): no wrong speaker found, 1 missing filled. Checker changed 10,
+  1 taken back (13, order of events).
+- The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
