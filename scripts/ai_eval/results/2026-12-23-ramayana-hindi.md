@@ -133,5 +133,18 @@ Moby Dick 127 (50 words) shows no summary: the importer blanks chapters under 10
 The first story chapters of six Gutenberg books still had Qwen notes. Redone with the hybrid chain and checked:
 Monte Cristo 3-11, Jane Eyre 4-10, Great Expectations 2-8, Crime and Punishment 2-8, Moby Dick 5-14, Dracula 3-7, in
 `downloads/ai_eval/haiku-cli/BOOK.opening.reviewed.jsonl`. Title pages, contents and short notes keep the old rows.
-Two checker changes corrected (Great Expectations 5, Crime and Punishment 4). NOT imported yet.
+Two checker changes corrected (Great Expectations 5, Crime and Punishment 4). LIVE since 2026-12-23: 45 rows changed, no other
+row changed. Server backup `/data/ai/before-openings-20261223.sqlite`, local `local/ai.sqlite.before-ramayana-20261223`.
 `book_any.sh` retries forever-ish (6 times) when a chunk holds front matter with no summary: start at the first story chapter.
+
+## Ask and recap in Hindi (2026-12-23)
+
+The Ramayana is imported into `local/ai.sqlite` (653 chapters) but NOT live. Recap and the character list work in Hindi as they are.
+Ask did not: the keyword search ignored Hindi words, SQLite split them at vowel signs, and every Hindi question had the same
+saved-answer key, so a second question would get the first one's answer. Fixed in `ask.py` (tests: `tests/test_ai_ask_hindi.py`).
+The production server needs `ask.py` and `insights.py` from this branch before the Ramayana goes live. Any Ramayana rows in `chunk_fts` / `chunk_done` made
+by the old code must be cleared then (none on 2026-12-23).
+
+Checked with 13 questions at chapters 200, 412 and 653, using the real prompts. Haiku 5.5 answered in place of Gemini, which was not
+called. One wrong: "how did Hanuman burn Lanka" said it had not been told. Questions typed in English find no Hindi passages.
+Search covers only the last 80 chapters (same as other books).

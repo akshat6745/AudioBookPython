@@ -595,6 +595,13 @@ def _hindi_form(word: str) -> str:
     return word[4:] if word.startswith("श्री") and len(word) > 6 else word
 
 
+def hindi_stem(word: str) -> str:
+    """One form for search: every ending off (हनुमान्जीने, हनुमान = हनुमान)."""
+    while (m := _HINDI_ENDING.search(word)) and m.start() > 1:
+        word = word[:m.start()]
+    return _hindi_form(word)
+
+
 def _hindi_text_words(text: str) -> set[str]:
     """Every word, and what is left of it without each ending."""
     out = set()

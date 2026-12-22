@@ -21,6 +21,7 @@ from array import array
 import json
 import re
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
@@ -28,7 +29,10 @@ import structlog
 
 from app.core.settings import settings
 from app.services.ai import arcs, budget
-from app.services.ai.insights import ITALIC_LABEL, italic_set, mark_italic, merge_characters  # noqa: F401
+from app.services.ai.insights import (ITALIC_LABEL, hindi_stem, italic_set,  # noqa: F401
+                                      mark_italic, merge_characters)
+from app.services.ai.insights import _HINDI as HINDI_WORD
+from app.services.ai.insights import _hindi_name_words as hindi_name_words
 from app.services.ai.provider import ChatProvider, RateLimited
 
 logger = structlog.get_logger()
@@ -99,10 +103,19 @@ START_RULE = (
     "earlier, and don't add that the rest isn't known yet.")
 
 
+# The same two kinds of question in Hindi (no \b: it breaks at vowel signs).
+_BIG_PICTURE_HI = re.compile(r"अब तक|अभी तक|पूरी (?:कहानी|कथा)|सारांश|संक्षेप|शुरू से|के बारे में सब")
+_JUST_HAPPENED_HI = re.compile(r"अभी[ -]?अभी|अभी क्या (?:हुआ|हो)|क्या हो रहा है|क्या चल रहा है")
+
+
 def is_big_picture(question: str) -> bool:
     """A whole-story question, answered from arcs and timelines rather than a
     handful of searched passages."""
-    return bool(_BIG_PICTURE.search(question))
+    return bool(_BIG_PICTURE.search(question) or _BIG_PICTURE_HI.search(question))
+
+
+def is_just_happened(question: str) -> bool:
+    return bool(_JUST_HAPPENED.search(question) or _JUST_HAPPENED_HI.search(question))
 
 _STOP = set("""
 a an the and or but if then so of to in on at by for with from about into over after
@@ -115,9 +128,18 @@ more much some any all characters character people person someone anyone thing t
 actually kind sort type mean means explain describe remind
 """.split())
 
+_STOP_HI = set("""
+कौन क्या क्यों अब अभी कैसे कैसा कैसी कब कहाँ कहां किस किसे किसने किसका किसकी किसके किसको किन
+है हैं था थी थे हुआ हुई हुए हो होता होती होते होगा गया गयी गई गये गए रहा रही रहे
+कर करके करने करना किया किये किए की का के को से में पर ने तक भी ही तो और या एक यह वह ये वे
+इस उस इन उन इसका उसका उसकी उसके उनका उनकी उनके इसके अपने अपनी अपना मुझे मैं हम तुम आप नहीं न
+लिये लिए बारे साथ बाद पहले फिर जब तब कोई कुछ सब बताओ बताइए बताइये बता कहानी कथा अध्याय
+""".split())
+
 _GLOSSARY = re.compile(
     r"^\s*(?:who|what)(?:'s|\s+(?:is|are|was|were))\s+(?:the\s+|a\s+|an\s+)?(.+?)\s*[?.!]*\s*$",
     re.I)
+_GLOSSARY_HI = re.compile(r"^\s*(.+?)\s+(?:कौन|क्या)\s+(?:है|हैं|था|थी|थे|थीं)\s*[?।.!]*\s*$")
 
 
 @dataclass
@@ -157,10 +179,28 @@ class BudgetUsedUp(ModelUnavailable):
     """The app's AI allowance for the day/month is spent (all users together)."""
 
 
+def _hindi_key(word: str) -> str:
+    """A Hindi word as the search index holds it: without the endings printed on
+    it (श्रीरामके -> राम), in letters the index keeps whole. SQLite's tokenizer
+    splits Devanagari at every vowel sign, so its letters are moved to a block
+    where each one is a plain letter."""
+    return "".join(chr(ord(c) + 0xA300) for c in hindi_stem(word))
+
+
+def index_text(text: str) -> str:
+    """Text as it is indexed and searched. English is unchanged."""
+    return HINDI_WORD.sub(lambda m: _hindi_key(m.group()), text)
+
+
 def keywords(question: str) -> list[str]:
-    words = re.findall(r"[A-Za-z][A-Za-z'’-]+", question)
+    words = re.findall(rf"[A-Za-z][A-Za-z'’-]+|{HINDI_WORD.pattern}", question)
     out: list[str] = []
     for w in words:
+        if HINDI_WORD.match(w):
+            k = _hindi_key(w)
+            if w not in _STOP_HI and len(k) > 1 and k not in out:
+                out.append(k)
+            continue
         # "Kelsier's" -> "kelsier": possessives must match the name.
         k = re.sub(r"['’]s$", "", w.lower()).strip("'’-")
         if len(k) > 2 and k not in _STOP and k not in out:
@@ -174,7 +214,11 @@ def fts_query(question: str) -> Optional[str]:
 
 
 def normalise(question: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", question.lower()))
+    """Letters and digits of any script: keeping only a-z would make every
+    Hindi question the same one, answered with the first one's saved answer."""
+    return " ".join("".join(
+        c if c.isalnum() or unicodedata.category(c)[0] == "M" else " "
+        for c in question.lower()).split())
 
 
 def answerer(chat) -> str:
@@ -256,7 +300,7 @@ async def ensure_index(ai_db, d1, novel_id: str, upto_chapter: int,
                 await ai_db.execute(
                     "INSERT INTO chunk_fts (novel_id, chapter_number, start_index, end_index, text) "
                     "VALUES " + ", ".join(["(?, ?, ?, ?, ?)"] * len(part)),
-                    [v for a, b, t in part for v in (novel_id, n, a, b, t)])
+                    [v for a, b, t in part for v in (novel_id, n, a, b, index_text(t))])
             await ai_db.execute("INSERT OR REPLACE INTO chunk_done VALUES (?, ?, 'fts')", [novel_id, n])
         if embed is not None and (n, embed.model) not in done:
             await ai_db.execute("DELETE FROM chunk_vec WHERE novel_id = ? AND chapter_number = ?",
@@ -374,7 +418,7 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
         if len(rare) >= 2:
             rare_lists.append(await _fts_exact(ai_db, novel_id, rare[:2], pos))
         for c in named_in(question, cast or [])[:3]:
-            names = [n for n in [c["name"], *c.get("aliases", [])] if n]
+            names = [index_text(n) for n in [c["name"], *c.get("aliases", [])] if n]
             name_words = {x.lower() for n in names for x in n.split()}
             others = [w for w in words if w not in name_words]
             match = "(" + " OR ".join(f'"{n}"' for n in names) + ")"
@@ -520,8 +564,16 @@ async def relevant_notes(ai_db, embed, novel_id: str, question: str, pos: Positi
 def named_in(question: str, cast: list[dict]) -> list[dict]:
     """Characters the question names (by any word of their name or alias)."""
     words = set(keywords(question))
-    return [c for c in cast if words & {w.lower().strip("'’") for n in [c["name"], *c.get("aliases", [])]
-                                         for w in n.split() if len(w) > 2}]
+    return [c for c in cast if words & {k for n in [c["name"], *c.get("aliases", [])]
+                                         for k in _name_keys(n)}]
+
+
+def _name_keys(name: str) -> set[str]:
+    """The words of a name a question can call it by. A Hindi title alone
+    (राजा, मुनि) names no one."""
+    if HINDI_WORD.search(name):
+        return {_hindi_key(w) for w in hindi_name_words(name)}
+    return {w.lower().strip("'’") for w in name.split() if len(w) > 2}
 
 
 _DOCUMENT_WORDS = re.compile(
@@ -735,11 +787,17 @@ def _find(cast: list[dict], name: str) -> Optional[dict]:
     for c in cast:  # "Kelsier" for "Kelsier the Survivor"
         if target and target in c["name"].lower().split():
             return c
+    if HINDI_WORD.search(target):  # श्रीराम for राम, हनुमान for हनुमान्
+        keys = _name_keys(target)
+        for c in cast:
+            if keys and keys == _name_keys(c["name"]):
+                return c
     return None
 
 
 def glossary(question: str, cast: list[dict]) -> Optional[Answer]:
-    m = _GLOSSARY.match(question)
+    hindi = _GLOSSARY_HI.match(question)
+    m = hindi or _GLOSSARY.match(question)
     if not m:
         return None
     c = _find(cast, m.group(1))
@@ -747,16 +805,17 @@ def glossary(question: str, cast: list[dict]) -> Optional[Answer]:
     # model answers from passages instead.
     if not c or not c.get("role") or not c.get("facts"):
         return None
-    text = f"{c['name']}: {c['role'].rstrip('.')}. " + " ".join(
-        f.rstrip(".") + "." for f in c["facts"][:FACTS_PER_CHARACTER])
+    stop = "।" if hindi else "."
+    text = f"{c['name']}: {c['role'].rstrip('.।')}{stop} " + " ".join(
+        f.rstrip(".।") + stop for f in c["facts"][:FACTS_PER_CHARACTER])
     seen, others = {c["name"].lower()}, []
     for a in c.get("aliases", []):
         if a.lower() not in seen:
             seen.add(a.lower())
             others.append(a)
     if others:
-        text += f" Also called {', '.join(others[:3])}."
-    if c.get("first_chapter"):
+        text += f" अन्य नाम: {', '.join(others[:3])}।" if hindi else f" Also called {', '.join(others[:3])}."
+    if c.get("first_chapter") and not hindi:
         text += f" First appears in chapter {c['first_chapter']}."
     return Answer(text, "glossary", [c["first_chapter"]] if c.get("first_chapter") else [])
 
@@ -836,8 +895,12 @@ def _facts_for(c: dict, question: str, asked_about: bool) -> list[str]:
         return facts[-FACTS_PER_CHARACTER:]
     words = set(keywords(question))
     ranked = sorted(enumerate(facts), key=lambda x: (
-        -len(words & {w.lower().strip(".,;'’") for w in x[1].split()}), x[0]))
+        -len(words & {w.lower().strip(".,;'’") for w in index_text(x[1]).split()}), x[0]))
     return [f for _, f in ranked[:NAMED_FACTS]]
+
+
+def _language_rule(question: str) -> str:
+    return "\nAnswer in Hindi." if HINDI_WORD.search(question) else ""
 
 
 def _span(item: dict, name) -> str:
@@ -887,7 +950,7 @@ def build_big_prompt(question: str, pos: Position, story: list[dict], sections: 
     if recent:
         parts.append("What the listener just heard (most recent last):\n" + "\n".join(
             p[:EXCERPT_CHARS] for p in recent))
-    parts.append(f"Question: {question}")
+    parts.append(f"Question: {question}" + _language_rule(question))
     return "\n\n".join(parts)
 
 
@@ -930,7 +993,7 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
     if recent:
         parts.append("What the listener just heard (most recent last):\n" + "\n".join(
             p[:EXCERPT_CHARS] for p in recent))
-    parts.append(f"Question: {question}" + (f"\n{rule}" if rule else ""))
+    parts.append(f"Question: {question}" + (f"\n{rule}" if rule else "") + _language_rule(question))
     return "\n\n".join(parts)
 
 
@@ -1080,7 +1143,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         d1, novel_id, pos, read_paragraphs, skip_epigraphs,
         BIG_RECENT_WORDS if big else RECENT_WORDS)
     rule, previous_end = "", None
-    if not big and _JUST_HAPPENED.search(question):
+    if not big and is_just_happened(question):
         rule = SCENE_RULE
         if recent_start == 0 and sum(len(p.split()) for p in recent) < JUST_STARTED_WORDS:
             before = next((n for n in range(pos.chapter - 1, 0, -1) if n not in extras), None)
