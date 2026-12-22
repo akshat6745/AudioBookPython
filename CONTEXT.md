@@ -135,6 +135,9 @@ Estimated effect of 1–5 (unmeasured): input 479k → 60–80k and output 115k 
   incremental (the jsonl is written per chapter).
 
 ## Other open items (unchanged from earlier)
+
+- **To review, not confirmed on a real book (noted 2026-12-23): similar names may merge two characters.** `short_form()` in `app/services/ai/insights.py` (added in b5f09e0, not live) treats a first name that starts another as the same person. Seen only with made-up input: with "Ann Lee" known, `guard_names` and `canonical_speaker` turn a new "Anna Lee" into "Ann Lee", even when the text names both. It is intended for "Huck Finn" / "Huckleberry Finn" (`tests/test_story_arcs.py:744`).
+  First check whether it happens in the analysed books: look for pairs with the same last name where one first name starts the other, and see whether they are two people. If none are, close this. Possible fix: don't merge when the chapter's text has both full names.
 - Qwen4 small Kaggle GPU test: run 3 was stuck in the queue and the user cancelled it (status
   CANCEL_ACKNOWLEDGED). It has not been re-pushed. Ask before any push. See JOBS.md and memory
   `qwen4-on-kaggle-t4`.
