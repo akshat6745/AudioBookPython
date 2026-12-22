@@ -4,6 +4,7 @@ from fastapi.responses import HTMLResponse
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.core.tokens import TokenError, create_access_token
 from app.models.schemas import (
+    FeedbackRequest,
     SavedPassageRequest,
     GoogleSignInRequest,
     UserLoginRequest,
@@ -25,7 +26,7 @@ from app.core.passwords import (
     verify_legacy_plaintext,
     verify_password,
 )
-from app.core.rate_limit import rate_limit_by_address
+from app.core.rate_limit import rate_limit, rate_limit_by_address
 from app.core.settings import settings
 from app.api.novels import resolve_novel_id
 from app.services.ai import config as ai_config, jobs as ai_jobs
@@ -39,6 +40,11 @@ _register_rate_limit = rate_limit_by_address(
     "register",
     limit=settings.REGISTER_RATE_LIMIT_REQUESTS,
     window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
+)
+_feedback_rate_limit = rate_limit(
+    "feedback",
+    limit=settings.FEEDBACK_RATE_LIMIT_REQUESTS,
+    window_seconds=settings.FEEDBACK_RATE_LIMIT_WINDOW_SECONDS,
 )
 
 # Generic, non-enumerating message for every failed credential check.
@@ -589,6 +595,25 @@ async def delete_passage(
     return {"status": "success"}
 
 
+@router.post("/user/feedback")
+async def send_feedback(
+    request: FeedbackRequest,
+    caller: AuthenticatedUser = Depends(_feedback_rate_limit),
+):
+    """Store a reader's message for the owner (scripts/read_feedback.py)."""
+    message = request.message.strip()
+    if not message:
+        raise HTTPException(status_code=422, detail="Please write a message first")
+    user = await _get_user(caller.username)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    await get_d1_client().execute(
+        "INSERT INTO feedback (user_id, kind, message, page) VALUES (?, ?, ?, ?)",
+        [user["id"], request.kind, message, request.page],
+    )
+    return {"status": "success"}
+
+
 # ── Account Deletion & Privacy Policy (Google Play Requirements) ─────────────
 
 _PROTECTED_USERNAMES = frozenset({"akshat", "demo"})
@@ -607,6 +632,7 @@ async def _delete_user_account_rows(user: dict) -> None:
     user_id = user["id"]
     await d1.execute("DELETE FROM user_progress WHERE user_id = ?", [user_id])
     await d1.execute("DELETE FROM saved_passages WHERE user_id = ?", [user_id])
+    await d1.execute("DELETE FROM feedback WHERE user_id = ?", [user_id])
     meta = await d1.execute("DELETE FROM users WHERE id = ?", [user_id])
     if _changed_rows(meta) == 0:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -676,6 +702,7 @@ _PRIVACY_HTML = """<!doctype html>
   <ul>
     <li><strong>Account Information:</strong> When you create an account, we store your chosen username and a bcrypt-hashed password, or your Google account identifier and email address if you sign in with Google.</li>
     <li><strong>Reading Progress &amp; Uploaded Books:</strong> We store the last chapter read per book so your reading progress syncs across sessions, as well as any EPUB files you upload to your library.</li>
+    <li><strong>Feedback:</strong> When you send feedback, we store your message, your account and the page you sent it from. It is deleted with your account.</li>
   </ul>
 
   <h2>2. How We Use Your Information</h2>

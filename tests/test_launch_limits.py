@@ -3,17 +3,22 @@
 import asyncio
 import inspect
 import io
+import sys
 import types
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException, UploadFile
+from pydantic import ValidationError
 from starlette.datastructures import Headers
 
 from app.api import epub, user
 from app.api.deps import AuthenticatedUser, require_admin
 from app.core import rate_limit
+from app.core.local_d1 import LocalD1Client
 from app.core.settings import settings
+from app.models.schemas import FeedbackRequest
 
 
 def _run(coro):
@@ -41,61 +46,19 @@ def _zip(files):
     return out.getvalue()
 
 
-class _D1:
-    def __init__(self, owner):
-        self.owner, self.updates = owner, []
-
-    async def query(self, sql, params=None):
-        if "FROM users" in sql:
-            return [{"id": f"id-{params[0]}"}]
-        return [{"id": params[0], "user_id": self.owner}]
-
-    async def execute(self, sql, params=None):
-        self.updates.append(params)
-
-
-@pytest.fixture
-def covers(monkeypatch):
-    stored = []
-    r2 = types.SimpleNamespace(put_object=lambda **kw: stored.append(kw["Key"]))
-    monkeypatch.setattr(epub, "_r2_client", lambda: r2)
-    monkeypatch.setattr(epub, "_r2_bucket", lambda: "test")
-    monkeypatch.setattr(epub, "delete_cover_thumbs", lambda slug: None)
-    monkeypatch.setattr(settings, "ADMIN_USERS", " Boss , other")
-
-    def change(owner, caller):
-        monkeypatch.setattr(epub, "get_d1_client", lambda: _D1(owner))
-        file = UploadFile(io.BytesIO(b"img"), filename="c.png", headers=Headers({"content-type": "image/png"}))
-        return _run(epub.upload_novel_cover("dracula", file, caller))
-
-    return types.SimpleNamespace(change=change, stored=stored)
-
-
-def test_bulk_cover_routes_are_admin_only(monkeypatch):
-    assert _dependency(epub.bulk_upload_covers) is require_admin
-    assert _dependency(epub.generate_all_covers) is require_admin
+def test_only_admins_can_change_any_cover(monkeypatch):
+    for route in (epub.upload_novel_cover, epub.bulk_upload_covers, epub.generate_all_covers):
+        assert _dependency(route) is require_admin
 
     monkeypatch.setattr(settings, "ADMIN_USERS", "")
     with pytest.raises(HTTPException) as exc:
         _run(require_admin(_caller("boss")))
     assert exc.value.status_code == 403
 
-    monkeypatch.setattr(settings, "ADMIN_USERS", "Boss")
+    monkeypatch.setattr(settings, "ADMIN_USERS", " Boss , other")
     assert _run(require_admin(_caller("boss"))).username == "boss"
-
-
-@pytest.mark.parametrize("owner", [None, "id-someone"])
-def test_a_reader_cannot_change_a_cover_that_is_not_theirs(covers, owner):
-    with pytest.raises(HTTPException) as exc:
-        covers.change(owner, _caller("reader"))
-    assert exc.value.status_code == 403
-    assert covers.stored == []
-
-
-def test_the_owner_and_an_admin_can_change_a_cover(covers):
-    covers.change("id-reader", _caller("reader"))
-    covers.change(None, _caller("boss"))
-    assert len(covers.stored) == 2
+    with pytest.raises(HTTPException):
+        _run(require_admin(_caller("reader")))
 
 
 def test_the_address_is_the_one_the_proxy_wrote():
@@ -139,3 +102,36 @@ def test_uploads_are_limited_in_number_and_size(monkeypatch):
 
 def test_a_normal_epub_passes_the_check():
     epub._check_epub(_zip({"mimetype": b"application/epub+zip"}))
+
+
+def test_feedback_is_stored_read_back_and_deleted_with_the_account(monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import read_feedback
+
+    d1 = LocalD1Client(":memory:")
+    monkeypatch.setattr(user, "get_d1_client", lambda: d1)
+    assert _dependency(user.send_feedback) is user._feedback_rate_limit
+
+    async def flow():
+        await d1.execute("INSERT INTO users (username, password) VALUES ('reader', 'x')")
+        await user.send_feedback(
+            FeedbackRequest(kind="bug", message="  It broke\x1b[2J  ", page="/novels"), _caller()
+        )
+        with pytest.raises(HTTPException) as exc:
+            await user.send_feedback(FeedbackRequest(message="   "), _caller())
+        assert exc.value.status_code == 422
+        rows = await read_feedback.fetch(d1, 1)
+        await user.delete_account(caller=_caller())
+        return rows, await read_feedback.fetch(d1, 1)
+
+    before, after = _run(flow())
+    assert [(r["kind"], r["username"], r["page"]) for r in before] == [("bug", "reader", "/novels")]
+    text = read_feedback.show(before, 1)
+    assert "It broke" in text and "\x1b" not in text
+    assert after == []
+
+
+def test_feedback_has_a_known_kind_and_a_length_limit():
+    for bad in ({"message": "x" * 2001}, {"message": ""}, {"message": "x", "kind": "spam"}):
+        with pytest.raises(ValidationError):
+            FeedbackRequest(**bad)

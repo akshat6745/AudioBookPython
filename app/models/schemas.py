@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 class NovelInfo(BaseModel):
     id: Optional[str] = None
@@ -58,6 +58,12 @@ class SavedPassageRequest(BaseModel):
     # paragraphs, chapter title not counted.
     paragraphIndex: int = Field(ge=0)
     text: str = Field(min_length=1)
+
+class FeedbackRequest(BaseModel):
+    # No username: the caller comes from the access token.
+    kind: Literal["bug", "idea", "other"] = "other"
+    message: str = Field(min_length=1, max_length=2000)
+    page: Optional[str] = Field(default=None, max_length=300)
 
 class Chapter(BaseModel):
     number: int

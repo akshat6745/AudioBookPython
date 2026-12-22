@@ -70,7 +70,11 @@ class Settings(BaseSettings):
     MAX_EPUB_MB: int = 60
     MAX_EPUB_UNPACKED_MB: int = 200
 
-    # Usernames allowed to manage every book's cover, comma-separated.
+    # Feedback messages per user.
+    FEEDBACK_RATE_LIMIT_REQUESTS: int = 5
+    FEEDBACK_RATE_LIMIT_WINDOW_SECONDS: int = 3600
+
+    # Usernames allowed to change book covers, comma-separated.
     # Empty = nobody.
     ADMIN_USERS: str = ""
 

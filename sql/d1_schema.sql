@@ -82,3 +82,13 @@ CREATE TABLE IF NOT EXISTS saved_passages (
     UNIQUE(user_id, novel_id, chapter_number, paragraph_index)
 );
 CREATE INDEX IF NOT EXISTS idx_passages_user_novel ON saved_passages(user_id, novel_id);
+
+CREATE TABLE IF NOT EXISTS feedback (
+    id          TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,      -- bug | idea | other
+    message     TEXT NOT NULL,
+    page        TEXT,               -- path on the site it was sent from
+    created_at  TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
