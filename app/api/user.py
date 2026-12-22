@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse
-from app.api.deps import AuthenticatedUser, get_current_user
+from app.api.deps import AuthenticatedUser, forget_account, get_current_user
 from app.core.tokens import TokenError, create_access_token
 from app.models.schemas import (
     FeedbackRequest,
@@ -669,6 +669,7 @@ async def _delete_user_account_rows(user: dict) -> list[tuple[list[str], str]]:
     meta = await d1.execute("DELETE FROM users WHERE id = ?", [user_id])
     if _changed_rows(meta) == 0:
         raise HTTPException(status_code=404, detail="Account not found")
+    forget_account(user_id)
     return files
 
 

@@ -11,11 +11,12 @@ import zipfile
 import pytest
 from fastapi import HTTPException, UploadFile
 
-from app.api import epub, novels, user
+from app.api import deps, epub, novels, user
 from app.api.deps import AuthenticatedUser
 from app.core import rate_limit
 from app.core.local_d1 import LocalD1Client
 from app.core.settings import settings
+from app.core.tokens import create_access_token
 from app.models.schemas import UserLoginRequest
 from app.services import epub_process, novel_store
 from app.services.novel_store import generate_slug
@@ -53,7 +54,7 @@ def env(monkeypatch):
         r2.put_object("b", f"novels/{slug}/chapter_{number}.txt.gz", text)
         return f"novels/{slug}/chapter_{number}.txt.gz"
 
-    for module in (epub, novels, user, novel_store):
+    for module in (deps, epub, novels, user, novel_store):
         monkeypatch.setattr(module, "get_d1_client", lambda: d1)
     monkeypatch.setattr("app.core.d1_client.get_ai_db", lambda: d1)
     for module in (novels, novel_store):
@@ -61,6 +62,7 @@ def env(monkeypatch):
         monkeypatch.setattr(module, "_r2_bucket", lambda: "b")
     monkeypatch.setattr(novel_store, "upload_chapter_text_to_r2", store_text)
     rate_limit.limiter.clear()
+    deps._seen_accounts.clear()
     yield d1, r2
     rate_limit.limiter.clear()
 
@@ -311,3 +313,33 @@ def test_deleting_an_account_deletes_its_uploads_only(env):
     assert {k.split("/")[1] for k in r2.files} == {"dune-1", "emma"}
     assert d1.rows("SELECT COUNT(*) AS n FROM chapters")[0]["n"] == 10
     assert [u["username"] for u in d1.rows("SELECT username FROM users")] == ["other"]
+
+
+def test_a_deleted_accounts_token_never_opens_a_new_account_of_that_name(env, monkeypatch):
+    d1, _ = env
+    monkeypatch.setattr(settings, "JWT_SECRET", "s" * 40)
+    request = types.SimpleNamespace(url=types.SimpleNamespace(path="/novels"))
+
+    def signed_in(user_id):
+        return types.SimpleNamespace(credentials=create_access_token(user_id, "reader"))
+
+    async def flow():
+        old = signed_in("u1")
+        me = await deps.get_current_user(request, old)
+        await user.delete_account(caller=me)
+        d1.db.execute("INSERT INTO users (id, username, password) VALUES ('u3', 'reader', 'x')")
+        d1.db.commit()
+        with pytest.raises(HTTPException) as exc:
+            await deps.get_current_user(request, old)
+        assert exc.value.status_code == 401
+        assert await deps.get_optional_user(old) is None
+        assert (await deps.get_current_user(request, signed_in("u3"))).id == "u3"
+
+        async def down(*_):
+            raise RuntimeError("database is down")
+
+        deps._seen_accounts.clear()
+        monkeypatch.setattr(d1, "query", down)
+        assert (await deps.get_current_user(request, signed_in("u3"))).id == "u3"
+
+    asyncio.run(flow())

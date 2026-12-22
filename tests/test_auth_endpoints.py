@@ -124,6 +124,7 @@ class FakeD1:
 def d1(monkeypatch):
     fake = FakeD1()
     monkeypatch.setattr(user_api, "get_d1_client", lambda: fake)
+    monkeypatch.setattr("app.api.deps.get_d1_client", lambda: fake)
     return fake
 
 
