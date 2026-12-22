@@ -33,6 +33,16 @@ def call(path, body=None):
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(a.base + path, headers=headers,
                                  data=None if body is None else json.dumps(body).encode())
+    for _ in range(4):
+        result = send(req)
+        if path != "/ai/ask" or result[0] != 429:
+            break
+        print("      (3 questions a minute: waiting 25 s)")
+        time.sleep(25)
+    return result
+
+
+def send(req):
     start = time.time()
     try:
         with urllib.request.urlopen(req, timeout=120) as r:

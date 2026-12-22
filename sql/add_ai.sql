@@ -59,6 +59,14 @@ CREATE TABLE IF NOT EXISTS ai_quota (
     PRIMARY KEY (user_id, day)
 );
 
+-- Requests to the chat model in the last minute, all workers together, so the
+-- app stays under the model's per-minute limit. Older rows are deleted.
+CREATE TABLE IF NOT EXISTS ai_calls (
+    at              REAL NOT NULL,      -- unix time
+    user_id         TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_calls_at ON ai_calls(at);
+
 -- Ask the book: the story is searched in passages of ~150 words (consecutive
 -- paragraphs of one chapter, start..end inclusive), filled lazily up to the
 -- asker's chapter. Keyword index and embeddings (float32, unit length).
