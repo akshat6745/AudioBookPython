@@ -69,3 +69,20 @@ repairs were wrong, so repairs need a read.
 - Names, fixed in code: someone first met under a description takes the real name once the chapter uses it at least as often (Captain
   Nemo; Huckleberry Finn's duke stays "the duke"); a man and a woman both called "the stranger" no longer merge (Victor and Safie);
   "the narrator" as a speaker becomes the known narrator. The blank counts above are from before these fixes, which cover most of them.
+
+## Sonnet 4.6 and 5.6 against Haiku (Huckleberry Finn 23-34, 33.6k words)
+Speakers scored on the 410 lines that open with speech against a hand-corrected key, other names for the same person counted as right.
+
+| Run | Wrong | Blank | Summaries needing repair (of 12, Haiku checker) | List cost | /100k words |
+|---|---|---|---|---|---|
+| Haiku 5.5, low | 42 (27 of them one name cut to "Huckleberry") | 43 | 8 | $0.11 | $0.32 |
+| Sonnet 4.6, low, untrimmed | 31 (27 the same) | 64 | not checked | $1.61 | $4.79 |
+| Sonnet 4.6, trimmed | 4 | 62 (mostly our clean-up) | 4 | $0.73 | $2.16 |
+| Sonnet 5.6, trimmed | 5 | 12 | 4 | $0.57 | $1.71 |
+| Sonnet 5.6, trimmed, one call | 7 | 9 | not checked | $0.51 | $1.52 |
+
+- Trimmed = thinking off (5.6 still thinks a little), JSON on one line, 5-minute cache (`FORCE_PROMPT_CACHING_5M=1`).
+- One call = `Lean.one_turn`: speakers come in the same reply as the story analysis.
+- Fixed after these runs or between them: a wrong bracket no longer costs a retry; "the king" and an unnamed narrator are kept as speakers.
+- Open: a character with several false names (the king: Capet, the baldhead, Royalty) can still change name between chapters.
+- One run per setting, one book; the user chose 5.6 for further tuning.

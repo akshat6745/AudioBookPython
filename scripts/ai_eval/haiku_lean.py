@@ -938,7 +938,8 @@ class LeanRun:
             paras_of = {c["chapter"]: c["paragraphs"] for c in story_chs}
             left = [(ch, g) for ch, g in jobs if unit.local(g)[1] not in raw[ch]
                     and paras_of[ch][unit.local(g)[1]].lstrip(" _*").startswith("“")]
-            if self.lean.reask and left:
+            # In a one-call run a question for a few lines costs more than it finds.
+            if self.lean.reask and len(left) >= (6 if self.lean.one_turn else 1):
                 dl, acc = {}, {"bad_rows": 0}
                 nums = ", ".join(str(g) for _, g in left)
                 try:
