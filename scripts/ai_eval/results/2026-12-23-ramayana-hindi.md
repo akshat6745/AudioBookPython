@@ -94,3 +94,10 @@ Checked: every summary, every "said X" tag against the label, every place where 
   whatever disguise he wears. "The doctor" joined to d'Avrigny. 10 swapped lines put right; 2 summaries (47, 72) corrected.
   For a book like this, check names by chapter range first.
 - The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
+
+## Live (2026-12-23)
+
+Jane Eyre, Great Expectations, Crime and Punishment, Moby Dick, Monte Cristo and Dawnshard imported into
+`local/ai.sqlite` and merged on the server: 1,307 -> 1,682 chapters, 37 -> 38 books, nothing lost. Every chapter's text
+matched production. Server backup: `/data/ai/before-six-20261223.sqlite`; local: `local/ai.sqlite.before-six-books-20261223`.
+Moby Dick 127 (50 words) shows no summary: the importer blanks chapters under 100 words. The Ramayana is not imported.
