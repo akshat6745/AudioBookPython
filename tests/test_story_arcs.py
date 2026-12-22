@@ -704,7 +704,8 @@ def test_a_described_character_takes_the_real_name_once_it_is_given():
     now = [{"name": "Captain Nemo", "aliases": ["the submarine commander", "Nemo"], "facts": []}]
     (c,) = insights.merge_characters([early, now])
     assert c["name"] == "Captain Nemo" and "the submarine commander" in c["aliases"]
-    (c,) = insights.merge_characters([[{"name": "the blind beggar", "aliases": ["Pew"], "facts": []}]])
+    beggar = [{"name": "the blind beggar", "aliases": ["Pew"], "facts": []}]
+    (c,) = insights.settle_names(beggar, ["“Pew! That were a man,” said Silver. Pew was dead."])
     assert c["name"] == "Pew"
     assert insights.canonical_speaker("the blind beggar", [c]) == "Pew"
 
@@ -722,3 +723,17 @@ def test_a_man_and_a_woman_under_the_same_description_stay_apart():
     out = insights.merge_characters([[victor], [safie]])
     assert [(c["name"], c["role"]) for c in out] == [
         ("the stranger", "rescued traveller"), ("Safie", "Felix's beloved")]
+
+
+def test_a_grand_name_said_once_does_not_replace_the_duke():
+    duke = [{"name": "the duke", "aliases": ["Bridgewater"], "facts": []}]
+    text = ["“I am the rightful Bridgewater,” he said.", "The duke cried. Jim pitied the duke."]
+    assert insights.settle_names(duke, text)[0]["name"] == "the duke"
+    assert insights.merge_characters([duke])[0]["name"] == "the duke"
+
+
+def test_the_narrator_as_a_speaker_gets_their_name():
+    cast = [{"name": "Pierre Aronnax", "role": "narrator; professor"}, {"name": "Ned Land", "role": "harpooner"}]
+    assert insights.name_narrator({1: "the narrator", 2: "Ned Land"}, cast) == {
+        1: "Pierre Aronnax", 2: "Ned Land"}
+    assert insights.name_narrator({1: "the narrator"}, cast[1:]) == {1: "the narrator"}

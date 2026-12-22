@@ -781,6 +781,35 @@ def proper_name(name: str, aliases: list[str]) -> str:
     return ""
 
 
+def settle_names(characters: list[dict], paragraphs: list[str]) -> list[dict]:
+    """A character still listed under a description goes by their real name,
+    if this chapter's text uses it at least as often as the description. The
+    king and the duke of Huckleberry Finn stay so: their grand names are said
+    once or twice."""
+    text = " ".join(paragraphs).lower()
+    taken = {c["name"].lower() for c in characters}
+    out = []
+    for c in characters:
+        real = proper_name(c["name"], c.get("aliases", []))
+        if (real and real.lower() not in taken and real.lower() in text
+                and text.count(real.lower()) >= text.count(c["name"].lower())):
+            c = {**c, "name": real,
+                 "aliases": [c["name"]] + [a for a in c["aliases"] if a != real]}
+        out.append(c)
+    return out
+
+
+def name_narrator(speakers: dict[int, str], cast: list[dict]) -> dict[int, str]:
+    """"The narrator" as a speaker is the known character who tells the book,
+    when exactly one of the cast has that role."""
+    tellers = {c["name"] for c in cast if re.search(r"\bnarrator\b", c.get("role") or "", re.I)}
+    if len(tellers) != 1:
+        return speakers
+    name = next(iter(tellers))
+    return {i: name if n.lower() in ("the narrator", "narrator") else n
+            for i, n in speakers.items()}
+
+
 def merge_characters(groups: list[list[dict]]) -> list[dict]:
     """Merge character lists (parts of a chapter, or chapters), keyed by name.
 
@@ -795,7 +824,7 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
     - An alias equal to or containing another character's name is dropped, so
       is one that two characters both claim; at most MAX_ALIASES remain.
     - A character first met under a description takes their real name once an
-      entry gives it; the description stays as an alias. A man and a woman both
+      entry is listed under it (see `settle_names`); the description stays as an alias. A man and a woman both
       called "the stranger" stay two people.
     """
     distinct: set[frozenset] = set()
@@ -870,7 +899,8 @@ def merge_characters(groups: list[list[dict]]) -> list[dict]:
             if not _name_words(a):   # "Mother", "the boy": a label, not a name
                 continue
             keep.append(a)
-        real = proper_name(hit["name"], keep)
+        real = next((a for a in keep if a.lower() in names_of[id(hit)]
+                     and proper_name(hit["name"], [a])), "")
         if real:
             keep = [hit["name"]] + [a for a in keep if a != real]
             hit["name"] = real
@@ -1053,7 +1083,7 @@ async def analyse_story(rt: AIRuntime, paragraphs: list[str], cast: list[dict],
     characters = [{**c, "aliases": [a for a in c["aliases"] if alias_grounded(a, words)]}
                   for c in characters]
     characters = ground_characters(characters, words)
-    characters = guard_names(characters, words, cast)
+    characters = settle_names(guard_names(characters, words, cast), paragraphs)
     moods: list[str] = []
     for s in stories:
         moods += [m for m in s["mood_tags"] if m not in moods]
@@ -1102,6 +1132,7 @@ async def analyse_speakers(
     # chapters; the default voice is better than the wrong one.
     words = text_words(paragraphs)
     allowed = _known_names(cast) | _known_names(characters)
+    speakers = name_narrator(speakers, merged)
     teller = told_by(speakers, paragraphs, cast)
     regular = recurring_speakers(speakers, cast)
     speakers = {i: guard_speaker(n, words, allowed) for i, n in speakers.items()

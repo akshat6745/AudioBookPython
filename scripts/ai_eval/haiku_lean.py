@@ -399,6 +399,8 @@ def system_prompt(ins, lean: Lean) -> str:
             "- The known cast shows in [ ] who each person was so far. Someone here who only shares "
             "a surname, title or job with one of them is a new person: use just the name this text "
             "gives (\"the engineer Hill\", not the known \"John Hill [gardener]\").\n"
+            "- A character's name is what the book itself calls them most of the time (\"the duke\"), "
+            "never a stage name, a disguise or a false identity: those are aliases.\n"
             "- Each sentence makes sense to someone who has only heard the sentences before it.")
     if lean.threads:
         parts.append(
@@ -729,7 +731,7 @@ class LeanRun:
         characters = [{**x, "aliases": [a for a in x["aliases"] if I.alias_grounded(a, words)]}
                       for x in characters]
         characters = I.ground_characters(characters, words)
-        characters = I.guard_names(characters, words, cast)
+        characters = I.settle_names(I.guard_names(characters, words, cast), paragraphs)
         moods: list[str] = []
         for s in stories:
             moods += [m for m in s["mood_tags"] if m not in moods]
@@ -744,6 +746,7 @@ class LeanRun:
         merged = I.merge_characters([cast, characters])
         words = I.text_words(paragraphs)
         allowed = I._known_names(cast) | I._known_names(characters)
+        raw = I.name_narrator(raw, merged)
         teller = I.told_by(raw, paragraphs, cast)
         regular = I.recurring_speakers(raw, cast)
         sp = {i: I.guard_speaker(n, words, allowed) for i, n in raw.items()
