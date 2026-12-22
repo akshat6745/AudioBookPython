@@ -177,3 +177,23 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
   lines, too many. Only lines given to the same person twice running, with nothing saying so: 6 lines in
   both books, all 6 needed changing or were a letter. That rule is in (`twice_running`).
 - Captions ("The Apothecary came") now have no speaker, and a letter read aloud belongs to its writer.
+
+## Pride and Prejudice 18-62 and Dracula 8-30 (character list on)
+
+| | words | spoken lines | speaker labels corrected by hand | cost with check, per 100k words |
+|---|---|---|---|---|
+| Pride and Prejudice 18-62 | 96k | 896 | 2 swapped, 10 captions, 1 letter | $0.98 |
+| Dracula 8-12 | 29k | 161 | 1 | $0.64 |
+| Dracula 13-30 | 105k | 764 | 2 "Narrator", 4 naming a firm for its agent | $0.63 |
+
+- **The checker is now the weak step.** In these 63 chapters (P&P 18-62, Dracula 13-30) it changed 15
+  summaries and 7 of those had to be put right by hand: noon read as midnight (18), Dr. Vincent showing
+  the coffin (17), "Piccadilly" removed though correct (25), a carrier the book itself names twice (22),
+  and P&P 37, 39 and 61. It sees extracts, so it calls true things unsupported. Its "missing" findings were
+  the useful ones. Next: test keeping only those, or sending its "wrong" findings back to Sonnet.
+- **Imported into local/ai.sqlite**: Dracula 8-30 (rows 1-7 are the older run; names in 7 made to match), and
+  Pride and Prejudice 49 of 61 chapters.
+- **Not imported**: Pride and Prejudice 2, 8, 11, 17, 26, 31, 41, 45, 48, 53, 57, 61. `local/` still has the
+  2 December upload, whose parser cut these chapters short (15,037 words). The analysis of the full text is in
+  `downloads/ai_eval/haiku-import/pride-and-prejudice/`; import it again once the local text is replaced.
+  Chapter 2 keeps an older row. Moby Dick 21 is also short by 468 words.
