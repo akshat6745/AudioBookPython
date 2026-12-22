@@ -191,9 +191,10 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
   the coffin (17), "Piccadilly" removed though correct (25), a carrier the book itself names twice (22),
   and P&P 37, 39 and 61. It sees extracts, so it calls true things unsupported. Its "missing" findings were
   the useful ones. Next: test keeping only those, or sending its "wrong" findings back to Sonnet.
-- **Imported into local/ai.sqlite**: Dracula 8-30 (rows 1-7 are the older run; names in 7 made to match), and
-  Pride and Prejudice 49 of 61 chapters.
-- **Not imported**: Pride and Prejudice 2, 8, 11, 17, 26, 31, 41, 45, 48, 53, 57, 61. `local/` still has the
-  2 December upload, whose parser cut these chapters short (15,037 words). The analysis of the full text is in
-  `downloads/ai_eval/haiku-import/pride-and-prejudice/`; import it again once the local text is replaced.
-  Chapter 2 keeps an older row. Moby Dick 21 is also short by 468 words.
+- **Imported into local/ai.sqlite**: Dracula 8-30 (rows 1-7 are the older run; names in 7 made to match) and
+  all 61 story chapters of Pride and Prejudice. Twelve of those were cut short in the local copy only
+  (2 December upload, old parser); the full text was put in on 23 December. Production already had it.
+- **Live since 23 December**: nine books merged on the server with `scripts/ai_db/` (920 -> 1,249 chapters, 37
+  books, every chapter's text matched). Server backup: `/data/ai/before-20261223.sqlite`. 24 of 70 books in the
+  library have every story chapter analysed. The Way of Kings: 58 analysed chapters are not live, because
+  production's text differs from what was analysed.
