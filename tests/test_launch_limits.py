@@ -101,7 +101,20 @@ def test_uploads_are_limited_in_number_and_size(monkeypatch):
 
 
 def test_a_normal_epub_passes_the_check():
-    epub._check_epub(_zip({"mimetype": b"application/epub+zip"}))
+    epub._check_epub(_zip({"META-INF/container.xml": b"<container/>"}))
+
+
+def test_files_that_are_not_readable_epubs_get_a_clear_400():
+    with pytest.raises(HTTPException) as exc:
+        epub._check_epub(_zip({"hi.txt": b"x"}))
+    assert exc.value.status_code == 400
+
+    # Capitals in the name are fine; the damaged contents are what's refused.
+    damaged = _zip({"META-INF/container.xml": b"<container/>"})
+    book = UploadFile(filename="BOOK.EPUB", file=io.BytesIO(damaged), size=len(damaged))
+    with pytest.raises(HTTPException) as exc:
+        _run(epub.upload_epub(file=book, caller=_caller()))
+    assert exc.value.status_code == 400 and "damaged" in exc.value.detail
 
 
 def test_feedback_is_stored_read_back_and_deleted_with_the_account(monkeypatch):

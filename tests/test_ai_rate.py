@@ -1,5 +1,6 @@
 """Too many questions a minute: a short wait, then a clear message, and the
 app's own count that keeps it under the model's limit."""
+import asyncio
 import sqlite3
 import subprocess
 import sys
@@ -170,3 +171,15 @@ asyncio.run(main())
     out = [p.communicate(timeout=50)[0].split() for p in ps]
     assert sum(int(n) for n, _ in out) == 14 and all(w == "True" for _, w in out)
     assert sqlite3.connect(path).execute("SELECT COUNT(*) FROM ai_calls").fetchone() == (14,)
+
+
+def test_questions_sent_together_cannot_share_the_last_one(gemini):
+    async def race():
+        day = "2026-01-01"
+        got = [await ask_service.take_ask(gemini, "u9", day, 5) for _ in range(4)]
+        got += await asyncio.gather(*(ask_service.take_ask(gemini, "u9", day, 5) for _ in range(5)))
+        await ask_service.give_back_ask(gemini, "u9", day)
+        return got, await ask_service.take_ask(gemini, "u9", day, 5), \
+            await ask_service.take_ask(gemini, "u8", day, 0)
+    got, after_refund, none_allowed = run(race())
+    assert sum(got) == 5 and after_refund and not none_allowed

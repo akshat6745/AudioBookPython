@@ -898,6 +898,22 @@ async def asks_today(ai_db, user_id: str) -> int:
     return int(rows[0]["asks"]) if rows else 0
 
 
+async def take_ask(ai_db, user_id: str, day: str, daily_limit: int) -> bool:
+    """Use one of today's questions; False when none is left. One statement,
+    so questions sent at the same moment can't share the last one."""
+    done = await ai_db.execute(
+        "INSERT INTO ai_quota (user_id, day, asks) SELECT ?, ?, 1 WHERE ? > 0 "
+        "ON CONFLICT(user_id, day) DO UPDATE SET asks = ai_quota.asks + 1 "
+        "WHERE ai_quota.asks < ?", [user_id, day, daily_limit, daily_limit])
+    return bool(done.get("changes"))
+
+
+async def give_back_ask(ai_db, user_id: str, day: str) -> None:
+    await ai_db.execute(
+        "UPDATE ai_quota SET asks = asks - 1 WHERE user_id = ? AND day = ? AND asks > 0",
+        [user_id, day])
+
+
 RATE_WINDOW = 60.0
 # Longest a question waits for a free place before the "try again" message.
 MAX_BUSY_WAIT = 8.0
@@ -1058,13 +1074,17 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
         raise BudgetUsedUp("AI budget for this period is used up")
     system = (BIG_SPOILER_SYSTEM if big else SPOILER_SYSTEM) if spoilers else (
         BIG_SYSTEM if big else SYSTEM)
-    text, usage = await ask_model(chat, ai_db, user_id, per_minute, system, messages,
-                                  BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
+    # Taken before the model answers and given back if it doesn't.
+    if not await take_ask(ai_db, user_id, day, daily_limit):
+        raise QuotaExceeded()
+    try:
+        text, usage = await ask_model(chat, ai_db, user_id, per_minute, system, messages,
+                                      BIG_ANSWER_MAX_TOKENS if big else ANSWER_MAX_TOKENS)
+    except BaseException:  # a cancelled request too
+        await give_back_ask(ai_db, user_id, day)
+        raise
 
     await budget.record(ai_db, usage)
-    await ai_db.execute(
-        "INSERT INTO ai_quota (user_id, day, asks) VALUES (?, ?, 1) "
-        "ON CONFLICT(user_id, day) DO UPDATE SET asks = ai_quota.asks + 1", [user_id, day])
     chapters = sorted({e["chapter_number"] for e in excerpts}
                       | {n["chapter_number"] for n in notes}
                       | {i["last"] for i in story}
