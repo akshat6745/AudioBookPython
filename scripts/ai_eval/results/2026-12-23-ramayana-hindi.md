@@ -40,3 +40,17 @@ plainly confirm:
   taken back (148, 163: a death already told in the chapter before).
 - **Cost**: $1.36; 5-hour window 29% to 44%, week 78% to 80%.
 - Reviewed so far: 83-201, all of Ayodhyakanda (119 of 653). The rest runs by itself, one kanda after another.
+
+## Chapters 202-277 (Aranyakanda), 23 December
+
+59,835 words, 1,135 quoted paragraphs, checked the same way. First run with the first read split into 4 parts at once:
+14 minutes, and the four parts call the characters by the same names.
+
+- **Speakers**: 16 paragraphs in 6 chapters (211, 215, 239, 261, 263, 273) had the voice of a person quoted in a story,
+  where the story's quotation closes before the teller goes on; put right by hand. (Reading a closing ’ with no
+  narration after it as "same speaker" was tried and spread the wrong name instead.) 3 lines of the fourteen rakshasas
+  had no speaker (221); 1 narration line unlabelled (246).
+- **Summaries**: no errors in the ones left alone. The checker changed 22 of 76; 2 taken back, both said that Jatayu was
+  already dead (253, 269; he dies in 270).
+- **Cost**: $1.14; 5-hour window 44% to 52%, week 80% to 81%.
+- Reviewed so far: 83-277 (195 of 653).
