@@ -83,6 +83,21 @@ gave Rama's account of the Lanka deeds to Agastya in 575; its change was undone.
 737 spoken paragraphs, all quoted lines labelled. Fixed: Lakshmana's telling of the Vritra story had drifted to the gods and to
 Brahmahatya (627, 628); the dog of 600-601 had two names. All 56 summaries read, none changed.
 
+## Mahatmya and Balakanda (1-82): the book is complete
+
+82 chapters, none missing, no summary changed by hand (checker: 69 ok, 13 fixed). 1,183 spoken paragraphs.
+Speaker fixes by hand: chapters 1-5 write speech as "X ने कहा—" without quotation marks, so the models left nearly all of it
+as narration; labelled from the text (सूतजी, नारद, सनत्कुमार, ऋषिगण and the people in their tales). Labels that drifted from the
+teller to a character put back in 14, 15, 16, 41, 43, 45, 57, 60, 67.
+72/12 (one line spoken by two people together) stays unlabelled.
+
+All 653 chapters are in `downloads/ai_eval/haiku-cli/ramayana.reviewed.jsonl`: every one has a summary and sections,
+11,510 spoken paragraphs, 572,000 words. NOT imported; recap and Ask not tried on Hindi.
+
+Coverage check of the 20 Gutenberg books against `local/dev.sqlite`: every story chapter has an analysis. What is left out is
+title pages, contents, prefaces, footnotes and licence text. The "Contents" pages of Dracula (2) and Monte Cristo (2) still carry
+an old Qwen row marked as story; set is_story 0 when the openings are imported.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
