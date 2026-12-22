@@ -186,7 +186,7 @@ def test_model_down_is_503_but_glossary_still_answers(env, monkeypatch):
     with pytest.raises(HTTPException) as e:
         _ask("Where is the letter?")
     assert e.value.status_code == 503
-    assert d1.rows("SELECT count(*) AS n FROM ai_quota")[0]["n"] == 0  # not charged
+    assert d1.rows("SELECT TOTAL(asks) AS n FROM ai_quota")[0]["n"] == 0  # not charged
     monkeypatch.setattr(ai_api, "get_chat_provider", lambda: None)
     assert _ask("Who is Mara?")["source"] == "glossary"
 
