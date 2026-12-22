@@ -130,3 +130,11 @@ Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 
 - Section summaries were cut at 40 words with "…" (5-60% of them in earlier imports too). Now kept to 60 words and cut only at a sentence end.
 - "Lucie" appeared in a section six chapters before the book names her. Names not yet in the book are now found by code and that section is rewritten by Sonnet in the same call.
 - Planted mistakes: the loosened checker still fixed 4 of 4 false statements, but let a dropped ending pass (1 of 1 missed).
+
+### Next ten chapters (8-17, 31.9k words), then 3-17 edited again
+- Speakers: 492 lines opening with speech read by hand against the text (long lines clipped): 1 wrong (a mender of roads the Marquis calls "Dolt" became a person called Dolt), 6 right but badly named ("the man Jerry"). Both fixed by the edit step now. The reads disagreed on 16 lines; Sonnet settled them rightly.
+- Section notes came unchecked from the first Haiku read: one gave a wrong event, one chapter had none. Sonnet now writes them all in the same call, from paragraph ranges set by code.
+- Names: Sonnet sees who spoke earlier, with the words that first described them. It joined "the wild-looking woman" (Dover) to Miss Pross (Soho). Words the book first uses later are found by code and held back in summaries and sections. A joined name still shows on earlier speaker lines.
+- A wrong bracket made one call run twice; brackets are now mended.
+- Summaries: 12 of 15 passed the check, 3 repaired, all read by hand.
+- Cost per 100k words: first read $0.18, second read and edit $0.33, check $0.16: $0.67 in all.

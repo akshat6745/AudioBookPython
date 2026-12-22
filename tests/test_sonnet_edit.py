@@ -42,12 +42,19 @@ def test_joined_names_reach_the_cast_too():
     assert r["characters"][0]["aliases"] == ["Capet", "Looy"] and r["characters"][0]["facts"] == ["a", "b"]
 
 
-def test_sections_cut_off_or_naming_someone_too_early_are_redone():
-    known = {w.lower() for w in "Miss Manette met Lorry at Dover in the inn".split()}
-    r = {"sections": [{"end": 3, "summary": "Then Lucie met Lorry at Dover."},
-                      {"end": 6, "summary": "Lorry met Miss Manette."}, {"end": 9, "summary": "He hands Lorry a…"}]}
-    got = S.redo_sections(r, known)
-    assert list(got) == [1, 3] and "Lucie" in got[1][1] and got[3][1] == "cut off"
+def test_a_name_the_book_gives_later_is_held_back():
+    text = {1: ["“Sit,” said Miss Manette. Then the rain came."], 2: ["So Miss Lucie Manette sat, and Rain fell."]}
+    later = S.later_names(text)
+    assert later == {1: {"Lucie"}, 2: set()}
+    people = [["Miss Manette", "Lucie Manette", "Lucie"]]
+    assert S.hold_back("Lucie Manette sat. Lucie wept.", later[1], people) == "Miss Manette sat. Miss Manette wept."
+    assert S.hold_back("Lucie sat.", later[2], people) == "Lucie sat."
+
+
+def test_first_mention_shows_the_words_around_the_name():
+    p = "word " * 60 + "came Miss Pross, the wild red woman, strong of hand, " + "word " * 60
+    assert S.first_mentions({"characters": [{"name": "Miss Pross"}]}, ["x", p], set()) == {1: "Miss Pross"}
+    assert "Miss Pross, the wild red woman" in S.around(p, "Miss Pross", 30)
 
 
 def test_a_speaker_missing_from_the_cast_gets_the_earlier_row():
@@ -55,3 +62,7 @@ def test_a_speaker_missing_from_the_cast_gets_the_earlier_row():
             2: {"speakers": {"4": "Lorry", "5": "a ghost"}, "characters": []}}
     S.fill_cast(recs)
     assert recs[2]["characters"] == [{"name": "Lorry", "role": "banker", "aliases": [], "facts": []}]
+
+
+def test_a_bracket_slip_is_mended_not_paid_for_again():
+    assert S.parse('{"same":[],"c":[[3,"One [a] two.",[],[]],[4,"Three.",[],[]]}')["c"][1][0] == 4

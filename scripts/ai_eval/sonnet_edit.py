@@ -23,15 +23,18 @@ import sys
 import tempfile
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+
 SYSTEM = """You finish the notes for an audiobook app. Two quick readers each went through some chapters of a novel. You get what they noted, the paragraphs that matter, and the spoken lines they could not agree on. Trust the paragraphs over the notes.
 
 Reply with JSON only, on one line, no code fences:
 {"same":[["<best name>","<other name>",...]],"c":[[<chapter>,"<summary>",[[<paragraph>,"<speaker>"],...],[[<section>,"<text>"],...]],...]}
 
-same: names in the cast list that are certainly one person, best name first (the name the book itself uses most for them). Two people who share a name, such as a mother and daughter, are never joined. Leave out names that stand alone.
+same: names in the cast list, or among the earlier speakers, that are certainly one person, best name first: the full name the book itself uses for them, over a nickname, a title alone or a first-met description ("the red-haired woman" who turns out to be Miss Pross). Compare every earlier speaker with the cast. Also use it to put right a name that is no name: an insult somebody was called, or a mix-up such as "the man Jerry" for the man beside Jerry (then the best name may be a new short description). Two people who share a name, such as a mother and daughter, are never joined. Leave out names that need nothing.
 summary: 45-65 words, past tense, in story order, for a listener who wants to pick the story up again. Say who did what, by name. Deaths, reveals, decisions and how the chapter ends come before small scenes. State only what the paragraphs or both readers support. Nothing from later chapters. The storyteller is not a person in the story unless "I" takes part in it. Tell a guess, a hint or a dream as one.
 speakers: one row for every paragraph marked ?, with who says the speech that paragraph opens with. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator.
-sections: only for the lines marked "section to redo", else []. Write that stretch again in 20-40 words of whole sentences. An unknown name is one the book has not given yet: call the person what this chapter calls them."""
+sections: one row for each section listed under a chapter, else []: what happens in just those paragraphs, 20-40 words, whole sentences, past tense.
+A name marked "not yet" is one the book gives only later: never use it; call the person what this chapter calls them."""
 
 
 READER = """You note what happens and who speaks in chapters of a novel. Paragraphs are numbered. For every paragraph number asked for, name the person who says the speech that paragraph opens with. Follow the turns of the talk: an untagged line usually answers the one before. Use a name from the cast list, or a short description if the person is not in it. If "I" speaks, name the narrator. Leave out a paragraph only when nobody could tell.
@@ -85,7 +88,7 @@ def doubtful(a, b, paras, names):
     return out
 
 
-def packet(ch, a, b, paras, names):
+def packet(ch, a, b, paras, names, seen=()):
     doubt = doubtful(a, b, paras, names)
     ev = {}
     for r in (a, b):
@@ -101,6 +104,9 @@ def packet(ch, a, b, paras, names):
             if 0 <= j < len(paras):
                 show.setdefault(j, 28)
         show[i] = max(show.get(i, 0), 45)
+    named = first_mentions(a, paras, seen)
+    for i in named:
+        show[i] = max(show.get(i, 0), 40)
     sa = a.get("speakers") or {}
     lines, last = [], None
     for i in sorted(show):
@@ -111,7 +117,8 @@ def packet(ch, a, b, paras, names):
             mark += "? " + " / ".join(doubt[i])
         elif sa.get(str(i)):
             mark += " " + sa[str(i)]
-        lines.append(f"[{mark.strip()}] {clip(paras[i], show[i])}")
+        lines.append(f"[{mark.strip()}] "
+                     + (around(paras[i], named[i], show[i]) if i in named else clip(paras[i], show[i])))
         last = i
     if not b.get("events"):
         note = "; ".join(f"{e[0]} {e[1]}" for e in a.get("events") or [] if len(e) == 2)
@@ -121,26 +128,52 @@ def packet(ch, a, b, paras, names):
     return f"=== Chapter {ch} ===\n" + "\n".join(notes) + "\n\n" + "\n".join(lines), doubt
 
 
-CAP = re.compile(r"(?<![.!?:“\"] )(?<!^)\b[A-Z][a-z]{2,}")
+def later_names(text):
+    """{chapter: names the book first uses after it}: words written with a capital
+    inside a sentence and never without one."""
+    first, low = {}, set()
+    for c in sorted(text):
+        for p in text[c]:
+            low.update(re.findall(r"\b[a-z]{3,}\b", p))
+            for w in re.findall(r"\b[A-Z][a-z]{2,}\b", p):
+                first.setdefault(w, c)
+    inside = {w for c in text for p in text[c] for w in re.findall(r"(?<=[a-z,] )[A-Z][a-z]{2,}\b", p)}
+    names = {w: c for w, c in first.items() if w in inside and w.lower() not in low}
+    return {c: {w for w, k in names.items() if k > c} for c in text}
 
 
-def early_names(line, known):
-    """Capitalised words in a summary that the book has not used yet: a model
-    that knows the novel gives names away."""
-    line = "x " + line
-    return [w for w in dict.fromkeys(CAP.findall(line)) if w.lower() not in known]
+def too_early(line, later):
+    return [w for w in dict.fromkeys(re.findall(r"\b[A-Z][a-z]{2,}\b", line)) if w in later]
 
 
-def redo_sections(rec, known):
+def hold_back(line, later, people):
+    """Replace "Lucie Manette" by a name of hers that this chapter does use."""
+    for w in too_early(line, later):
+        full = [n for ns in people for n in ns if w in n.split() and len(n.split()) > 1]
+        known = [n for ns in people if any(w in n.split() for n in ns) for n in ns if not too_early(n, later)]
+        if known:
+            for n in sorted(full, key=len, reverse=True):
+                line = line.replace(n, known[0])
+            line = re.sub(rf"\b{w}\b", known[0], line)
+    return line
+
+
+def first_mentions(rec, paras, seen):
+    """{paragraph: name} where each person new to the book is first named."""
     out = {}
-    for k, s in enumerate(rec.get("sections") or [], 1):
-        t = s.get("summary") or ""
-        why = [f"unknown name {w}" for w in early_names(t, known)]
-        if t.rstrip().endswith("…"):
-            why.append("cut off")
-        if why:
-            out[k] = (s, ", ".join(why))
+    for x in rec.get("characters") or []:
+        if x["name"] not in seen:
+            i = next((i for i, p in enumerate(paras) if x["name"] in p), None)
+            if i is not None:
+                out.setdefault(i, x["name"])
     return out
+
+
+def around(p, name, n):
+    """n words of a paragraph with the name in the middle."""
+    w, at = words(p), len(words(p[:p.find(name)]))
+    a = max(0, min(at - n // 3, len(w) - n))
+    return ("… " if a else "") + " ".join(w[a:a + n]) + (" …" if a + n < len(w) else "")
 
 
 def fill_cast(recs):
@@ -167,6 +200,20 @@ def cast_list(recs, names):
             role[n] = (c.get("role") or "")[:50] + (f" (also {', '.join(al)})" if al else "")
     rows = [n for n, _ in use.most_common()] + [n for n in role if n not in use]
     return "Cast: " + "; ".join(f"{n}: {role.get(n, '')}".rstrip(": ") for n in rows[:60])
+
+
+def earlier_people(before, text):
+    """Who has spoken so far, for joining a first-met description to a name."""
+    where = {}
+    for c in sorted(before):
+        for v in (before[c].get("speakers") or {}).values():
+            if v not in where:
+                key = re.sub(r"^(the|a|an) ", "", v)
+                p = next((p for p in text[c] if key in p), "") if key[:1].islower() else ""
+                where[v] = (c, f': "{around(p, key, 45)}"' if p else "")
+    if not where:
+        return ""
+    return "\nSpoke in earlier chapters: " + "; ".join(f"{n} (chapter {c}{q})" for n, (c, q) in where.items())
 
 
 def alias_map(rec):
@@ -261,7 +308,11 @@ def ask(model, user, effort, system=SYSTEM):
 
 def parse(text):
     t = text[text.index("{"):text.rindex("}") + 1]
-    o = json.loads(t)
+    try:
+        o = json.loads(t)
+    except ValueError:
+        from haiku_lean import mend_brackets
+        o = json.loads(mend_brackets(t))
     if not isinstance(o.get("c"), list):
         raise ValueError("no chapters")
     return o
@@ -275,13 +326,23 @@ def main():
     ap.add_argument("--reader", default="claude-haiku-5-5")
     ap.add_argument("--words", type=int, default=9000, help="prompt words per call")
     ap.add_argument("--first", type=int, default=0), ap.add_argument("--last", type=int, default=10**6)
+    ap.add_argument("--earlier", help="finished records of the chapters before --first: their people "
+                    "join the cast list, and a name learnt now is put into them too")
     ap.add_argument("--dry", action="store_true")
     o = ap.parse_args()
+    os.environ.setdefault("EVAL_INPUT_ROOT", os.path.join(HERE, "..", "..", "downloads", "ai_eval", "qwen4ar", "input"))
+    sys.path[:0] = [HERE, os.path.join(HERE, "kaggle")]
+    import run_eval
+    I = run_eval.load_insights()
 
     def load(p):
         return {r["chapter"]: r for r in map(json.loads, open(p, encoding="utf-8"))
                 if o.first <= r["chapter"] <= o.last}
     a = load(o.a)
+    before = {}
+    if o.earlier:
+        before = {r["chapter"]: r for r in map(json.loads, open(o.earlier, encoding="utf-8"))
+                  if r["chapter"] < min(a)}
     b = {} if o.b == "second" else load(o.b)
     book = next(iter(a.values()))["book"]
     text = {r["chapter"]: r["paragraphs"] for r in map(json.loads, open(o.chapters, encoding="utf-8"))
@@ -290,17 +351,23 @@ def main():
     read = []
     if o.b == "second":
         b, read = second_read(o.reader, a, text, todo, o.effort)
+        with open(o.out + ".second", "w", encoding="utf-8") as f:   # can be passed as B in a rerun
+            f.writelines(json.dumps({"chapter": c, **b[c]}, ensure_ascii=False) + "\n" for c in sorted(b))
     names = pair_names(a, b, todo)
-    known, upto, redo = set(), {}, {}
-    for c in sorted(text):
-        known |= {w.lower() for p in text[c] for w in re.findall(r"[^\W\d_]+", p)}
-        upto[c] = set(known)
+    later, seen = later_names(text), {x["name"] for r in before.values() for x in r.get("characters") or []}
+    sect = {}
     packs, cur, n = [], [], 0
     for c in todo:
-        t, doubt = packet(c, a[c], b[c], text[c], names)
-        redo[c] = redo_sections(a[c], upto[c])
-        for k, (sec, why) in redo[c].items():
-            t += f"\nsection to redo {k} (up to paragraph {sec['end']}; {why}): {sec['summary']}"
+        t, doubt = packet(c, a[c], b[c], text[c], names, seen)
+        seen |= {x["name"] for x in a[c].get("characters") or []}
+        sect[c] = I.split_sections(text[c])
+        if len(sect[c]) > 1:
+            t += "\nsections: " + "; ".join(f"{k} = paragraphs {x}-{y}" for k, (x, y) in enumerate(sect[c], 1))
+        early = sorted({w for x in a[c].get("characters") or [] for m in (x["name"], *(x.get("aliases") or []))
+                        for w in too_early(m, later[c])}
+                       | {w for x in a[c].get("sections") or [] for w in too_early(x["summary"], later[c])})
+        if early:
+            t += "\nnot yet: " + ", ".join(early)
         k = len(words(t))
         if cur and n + k > o.words:
             packs.append(cur)
@@ -309,7 +376,8 @@ def main():
         n += k
     if cur:
         packs.append(cur)
-    prompts = [cast_list([x for c, _, _ in p for x in (a[c], b[c])], names) + "\n\n"
+    prompts = [cast_list([x for c, _, _ in p for x in (a[c], b[c])], names)
+               + earlier_people({**before, **{c: a[c] for c in todo if c < p[0][0]}}, text) + "\n\n"
                + "\n\n".join(t for _, t, _ in p) for p in packs]
     asked = sum(len(d) for p in packs for _, _, d in p)
     total = sum(len(words(x)) for c in todo for x in text[c])
@@ -331,6 +399,8 @@ def main():
                 return parse(raw), stats
             except ValueError as e:
                 last = e
+                with open(o.out + ".bad", "a", encoding="utf-8") as f:
+                    f.write(f"{e}\n{raw}\n")
         print(f"  call {i} unusable twice: {last}", file=sys.stderr)
         return None, stats
 
@@ -355,17 +425,31 @@ def main():
                         v = g[1].strip()
                         rec["speakers"][str(g[0])] = main_name.get(re.sub(r"^the ", "", v.lower()), v)
                         done += 1
-                for g in (row[3] if len(row) > 3 and isinstance(row[3], list) else []):
-                    if isinstance(g, list) and len(g) == 2 and g[0] in redo[c] and isinstance(g[1], str):
-                        if len(g[1].split()) <= 60 and not early_names(g[1], upto[c]):
-                            rec["sections"][g[0] - 1]["summary"] = g[1].strip()
-                early = early_names(rec["summary"], upto[c])
-                if early:
-                    print(f"  chapter {c}: summary uses words not in the book yet: {early}", file=sys.stderr)
+                people = [[x["name"], *(x.get("aliases") or [])] for r in a.values()
+                          for x in r.get("characters") or []]
+                rec["summary"] = hold_back(rec["summary"], later[c], people)
+                rows = {g[0]: hold_back(g[1].strip(), later[c], people)
+                        for g in (row[3] if len(row) > 3 and isinstance(row[3], list) else [])
+                        if isinstance(g, list) and len(g) == 2 and isinstance(g[1], str) and g[1].strip()}
+                if len(sect[c]) == 1:
+                    rec["sections"] = [{"end": sect[c][0][1], "summary": rec["summary"]}]
+                elif set(rows) == set(range(1, len(sect[c]) + 1)):
+                    rec["sections"] = [{"end": e, "summary": I._trim_section(rows[k])}
+                                       for k, (_, e) in enumerate(sect[c], 1)]
+                else:
+                    print(f"  chapter {c}: {len(rows)} of {len(sect[c])} sections, the first read's are kept",
+                          file=sys.stderr)
+                left = [w for t in (rec["summary"], *(x["summary"] for x in rec["sections"]))
+                        for w in too_early(t, later[c])]
+                if left:
+                    print(f"  chapter {c}: names not in the book yet: {left}", file=sys.stderr)
                 rec["edited_by"] = o.model
             join_people(rec, join)
             rec["same_names"] = same
             a[c] = rec
+    for r in before.values():
+        join_people(r, join)
+    a.update(before)
     fill_cast(a)
     with open(o.out, "w", encoding="utf-8") as f:
         for c in sorted(a):
