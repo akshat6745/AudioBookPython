@@ -68,6 +68,10 @@ plainly confirm:
 All summaries read, none taken back. 2 paragraphs put right by hand (446, Sarma retelling the ministers' advice). One line of
 narration with a stray opening mark (433, paragraph 19) rightly has no speaker.
 
+## Chapters 477-540 (Yuddhakanda, second half), 23 December
+
+All summaries read, none taken back. 1 paragraph of narration had a speaker (479, paragraph 123): removed.
+
 ## Gutenberg books run beside it, 23 December (first read in 3 parts at once, character lists in `people/`)
 
 Checked: every summary, every "said X" tag against the label, every place where one speaker follows himself.
