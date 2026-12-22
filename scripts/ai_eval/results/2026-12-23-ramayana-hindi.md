@@ -112,3 +112,11 @@ Jane Eyre, Great Expectations, Crime and Punishment, Moby Dick, Monte Cristo and
 `local/ai.sqlite` and merged on the server: 1,307 -> 1,682 chapters, 37 -> 38 books, nothing lost. Every chapter's text
 matched production. Server backup: `/data/ai/before-six-20261223.sqlite`; local: `local/ai.sqlite.before-six-books-20261223`.
 Moby Dick 127 (50 words) shows no summary: the importer blanks chapters under 100 words. The Ramayana is not imported.
+
+## Openings redone (2026-12-23)
+
+The first story chapters of six Gutenberg books still had Qwen notes. Redone with the hybrid chain and checked:
+Monte Cristo 3-11, Jane Eyre 4-10, Great Expectations 2-8, Crime and Punishment 2-8, Moby Dick 5-14, Dracula 3-7, in
+`downloads/ai_eval/haiku-cli/BOOK.opening.reviewed.jsonl`. Title pages, contents and short notes keep the old rows.
+Two checker changes corrected (Great Expectations 5, Crime and Punishment 4). NOT imported yet.
+`book_any.sh` retries forever-ish (6 times) when a chunk holds front matter with no summary: start at the first story chapter.
