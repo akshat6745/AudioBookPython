@@ -88,4 +88,9 @@ Checked: every summary, every "said X" tag against the label, every place where 
 - **Moby Dick 15-141** (191k words, 1076 spoken): no wrong speaker found. Five chapters printed like a play (37-40, 108 in the
   book's numbering) had no speakers, since the set-up only looks at quoted lines: labelled by hand. Its three-line chapter 122
   got no summary: written by hand. Checker changed 17, none taken back; 2 sentences put right.
+- **The Count of Monte Cristo 12-119** (430k words, 10,938 spoken): needed the most work, because one man has many names.
+  Dantès in prison was called the Count (16, 17), the Count was called Dantès at the end (106-119), and the "abbé" who visits
+  Caderousse was called Faria, who is dead by then (28, 29: 113 lines). Now: Edmond Dantès up to 27, The Count from 28 on,
+  whatever disguise he wears. "The doctor" joined to d'Avrigny. 10 swapped lines put right; 2 summaries (47, 72) corrected.
+  For a book like this, check names by chapter range first.
 - The last "chapter" of each book is the Gutenberg licence: leave it out of a run.
