@@ -82,6 +82,23 @@ _BIG_PICTURE = re.compile(
     r"|how (has|have|did) [\w'’ ]{1,40}? (changed?|grown|developed|evolved|become))\b", re.I)
 
 
+# "What just happened?": the current scene, or how the last chapter ended when
+# this one has barely started.
+_JUST_HAPPENED = re.compile(
+    r"\bwhat (just happened|happened just now|happened right now|is happening|is going on)\b"
+    r"|\bwhat['’]s (just happened|happening|going on)\b", re.I)
+JUST_STARTED_WORDS = 150    # fewer words heard than this = the chapter has just started
+PREVIOUS_END_WORDS = 350
+SCENE_RULE = (
+    "The question is about the current scene only: say what has just happened in the lines "
+    "the listener just heard, latest events last, with at most one sentence on how it came "
+    "about. Don't retell earlier chapters.")
+START_RULE = (
+    "The listener has only just started this chapter: say first how the previous chapter "
+    "ended, using its closing lines, then what has begun in this one. Don't retell anything "
+    "earlier, and don't add that the rest isn't known yet.")
+
+
 def is_big_picture(question: str) -> bool:
     """A whole-story question, answered from arcs and timelines rather than a
     handful of searched passages."""
@@ -166,8 +183,12 @@ def answerer(chat) -> str:
     return f"{getattr(chat, 'name', '')}/{getattr(chat, 'model', '')}" if chat else ""
 
 
+# Raise when the prompt or the sources change, so saved answers are made again.
+ANSWER_VERSION = 2
+
+
 def cache_key(novel_id: str, pos: Position, question: str, model: str = "") -> str:
-    raw = f"{novel_id}|{pos.chapter}|{pos.paragraph}|{normalise(question)}"
+    raw = f"{ANSWER_VERSION}|{novel_id}|{pos.chapter}|{pos.paragraph}|{normalise(question)}"
     if model:
         raw += f"|{model}"
     # Prefixed with the book, so deleting it can clear its answers.
@@ -324,7 +345,8 @@ def _fuse(rankings: list[tuple[float, list[dict]]], limit: int,
 
 async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
                    embed=None, cast: list[dict] | None = None,
-                   notes: list[dict] | None = None) -> list[dict]:
+                   notes: list[dict] | None = None,
+                   skip_chapters: frozenset | set = frozenset()) -> list[dict]:
     """Best passages before the asker's position: keyword search (all words,
     then any word), passages naming the characters asked about, and search by
     meaning when an embedding model is configured, fused."""
@@ -376,7 +398,18 @@ async def retrieve(ai_db, novel_id: str, question: str, pos: Position,
                 and n["start_index"] <= int(r["start_index"]) <= n["end_index"] for n in notes)]
             if inside:
                 rankings.append((float(max(1, len(keyword_lists))), inside))
+    if skip_chapters:
+        rankings = [(w, [h for h in k if h["chapter_number"] not in skip_chapters])
+                    for w, k in rankings]
     return _fuse(rankings, RETRIEVE, pos.chapter, pos.paragraph)
+
+
+async def outside_story(ai_db, novel_id: str) -> set[int]:
+    """Chapters the analysis marked as not part of the story: contents, title
+    pages, licences."""
+    return {int(r["chapter_number"]) for r in await ai_db.query(
+        "SELECT chapter_number FROM chapter_insights WHERE novel_id = ? AND is_story = 0",
+        [novel_id])}
 
 
 RARE_MAX_PASSAGES = 8   # a word in at most this many passages counts as rare
@@ -754,6 +787,11 @@ SYSTEM = (
     "notes don't show it, say the story hasn't revealed that yet. But when a character "
     "in the notes has already explained something (\"what really happened to...\"), "
     "answer with that explanation and say who gave it. "
+    "When something was first presented one way (an advertisement, a lie, a disguise, a "
+    "cover story) and the notes also show the truth behind it, answer with the truth. "
+    "When the notes hold the answer, state it plainly: don't also say the story hasn't "
+    "revealed it. Tell it as the story and never mention notes, passages, excerpts or "
+    "summaries. "
     "Answer in at most 4 sentences of plain prose, no lists, no headings."
 )
 _LENGTH = "Answer in at most 4 sentences of plain prose, no lists, no headings."
@@ -856,7 +894,8 @@ def build_big_prompt(question: str, pos: Position, story: list[dict], sections: 
 def build_prompt(question: str, pos: Position, summaries: list[dict], sections: list[str],
                  cast: list[dict], excerpts: list[dict], recent: list[str],
                  labels: dict[int, str] | None = None,
-                 notes: list[dict] | None = None, spoilers: bool = False) -> str:
+                 notes: list[dict] | None = None, spoilers: bool = False,
+                 previous_end: tuple[int, list[str]] | None = None, rule: str = "") -> str:
     labels = labels or {}
     name = lambda n: labels.get(n) or f"Chapter {n}"  # noqa: E731
     here = name(pos.chapter)
@@ -884,10 +923,14 @@ def build_prompt(question: str, pos: Position, summaries: list[dict], sections: 
     if excerpts:
         parts.append("Passages:\n" + "\n\n".join(
             f"[{name(e['chapter_number'])}]\n{e['text']}" for e in excerpts))
+    if previous_end:
+        n, lines = previous_end
+        parts.append(f"How the previous chapter ({name(n)}) ended (most recent last):\n" + "\n".join(
+            p[:EXCERPT_CHARS] for p in lines))
     if recent:
         parts.append("What the listener just heard (most recent last):\n" + "\n".join(
             p[:EXCERPT_CHARS] for p in recent))
-    parts.append(f"Question: {question}")
+    parts.append(f"Question: {question}" + (f"\n{rule}" if rule else ""))
     return "\n\n".join(parts)
 
 
@@ -1029,11 +1072,24 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
     big = big_picture and is_big_picture(question)
     notes = (await relevant_notes(ai_db, embed, novel_id, search_text, view)
              if embed is not None and not big else [])
-    hits = await retrieve(ai_db, novel_id, search_text, view, embed, cast, notes)
     skip_epigraphs = not wants_documents(question)
+    extras = await outside_story(ai_db, novel_id)
+    hits = await retrieve(ai_db, novel_id, search_text, view, embed, cast, notes,
+                          skip_chapters=extras if skip_epigraphs else frozenset())
     recent_start, recent = await recent_paragraphs(
         d1, novel_id, pos, read_paragraphs, skip_epigraphs,
         BIG_RECENT_WORDS if big else RECENT_WORDS)
+    rule, previous_end = "", None
+    if not big and _JUST_HAPPENED.search(question):
+        rule = SCENE_RULE
+        if recent_start == 0 and sum(len(p.split()) for p in recent) < JUST_STARTED_WORDS:
+            before = next((n for n in range(pos.chapter - 1, 0, -1) if n not in extras), None)
+            if before:
+                _, lines = await recent_paragraphs(
+                    d1, novel_id, Position(before, 10**9), read_paragraphs, skip_epigraphs,
+                    PREVIOUS_END_WORDS)
+                if lines:
+                    rule, previous_end = START_RULE, (before, lines)
     # Passages already inside the stretch just heard would only repeat it.
     hits = [h for h in hits if not (h["chapter_number"] == pos.chapter
                                     and int(h["start_index"]) >= recent_start)]
@@ -1053,7 +1109,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                                  budget_words=BIG_SINCE_WORDS if told else BIG_STORY_WORDS)
         story = [i for i in story if i["first"] > told]
     labels = await chapter_labels(
-        d1, novel_id, [pos.chapter, *(s["chapter"] for s in summaries),
+        d1, novel_id, [pos.chapter, *([previous_end[0]] if previous_end else []), *(s["chapter"] for s in summaries),
                        *(e["chapter_number"] for e in excerpts),
                        *(n["chapter_number"] for n in notes),
                        *(x for i in story for x in (i["first"], i["last"])),
@@ -1068,7 +1124,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                                   excerpts, recent, labels, spoilers)
     else:
         packet = build_prompt(question, pos, summaries, sections, cast, excerpts, recent,
-                              labels, notes, spoilers)
+                              labels, notes, spoilers, previous_end, rule)
     messages.append({"role": "user", "content": packet})
     if not await budget.can_spend(ai_db, getattr(chat, "name", "")):
         raise BudgetUsedUp("AI budget for this period is used up")
@@ -1089,6 +1145,7 @@ async def ask(*, ai_db, d1, chat: Optional[ChatProvider], novel_id: str, user_id
                       | {n["chapter_number"] for n in notes}
                       | {i["last"] for i in story}
                       | {s["chapter"] for s in summaries[-2:]}
+                      | ({previous_end[0]} if previous_end else set())
                       | ({pos.chapter} if sections or recent else set()))
     answer = Answer(text, "model", chapters)
     if not history and use_cache:

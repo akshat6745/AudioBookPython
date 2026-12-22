@@ -365,7 +365,7 @@ def test_follow_up_is_searched_with_the_previous_turn(env, monkeypatch):
     d1, chat = env
     seen = {}
 
-    async def spy(ai_db, novel_id, question, pos, embed=None, cast=None, notes=None):
+    async def spy(ai_db, novel_id, question, pos, embed=None, cast=None, notes=None, **kw):
         seen["q"] = question
         return []
 
@@ -616,3 +616,37 @@ def test_bare_roman_numerals_read_as_chapters():
     label = ask_service.chapter_label
     assert label(5, "III.") == "Chapter III" and label(2, "I") == "Chapter I"
     assert label(7, "III. A CASE OF IDENTITY") == "III. A CASE OF IDENTITY"
+
+
+def test_what_just_happened_is_about_the_current_scene(env, monkeypatch):
+    d1, chat = env
+    monkeypatch.setattr(ask_service, "JUST_STARTED_WORDS", 8)
+    _at(d1, 2, 1)  # 18 words heard: past the start
+    _ask("What just happened?")
+    sent = _sent(chat)
+    assert ask_service.SCENE_RULE in sent and "How the previous chapter" not in sent
+
+
+def test_at_the_start_it_gets_how_the_last_chapter_ended(env):
+    d1, chat = env
+    _at(d1, 3, 0)
+    out = _ask("What's going on?", spoilers=True)  # the listener's own previous chapter, even so
+    sent = _sent(chat)
+    ending = sent.split("How the previous chapter (Chapter 2) ended")[1].split("just heard")[0]
+    assert "She hid the letter in her boot." in ending and "SECRET" not in ending
+    assert ask_service.START_RULE in sent and 2 in out["chapters"]
+    _ask("Where is the letter?")
+    assert "How the previous chapter" not in _sent(chat)
+
+
+def test_contents_pages_are_not_searched_or_named_as_sources(env):
+    d1, chat = env
+    d1.db.execute("UPDATE chapter_insights SET is_story = 0 WHERE chapter_number = 1")
+    d1.db.commit()
+    _at(d1, 2, 0)
+    out = _ask("Who kept the gate in the rain?")
+    assert 1 not in out["chapters"] and "Old Tomas kept the gate" not in _sent(chat)
+    _ask("What just happened?")  # no story chapter before this one
+    assert "How the previous chapter" not in _sent(chat)
+    out = _ask("What letters mention the gate in the rain?")  # asks for documents: searched
+    assert 1 in out["chapters"]
