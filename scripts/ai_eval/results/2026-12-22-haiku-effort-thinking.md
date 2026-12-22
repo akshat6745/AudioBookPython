@@ -100,3 +100,26 @@ Speakers scored on the 410 lines that open with speech against a hand-corrected 
 - Sonnet took 17 calls, no retry. 2 of its 7 repairs were reworded by hand.
 - Its one systematic speaker fault: the younger Catherine was labelled as her dead mother in 24 lines and split over three names (Cathy, Mrs. Heathcliff, Catherine Earnshaw). Fixed by hand; two people sharing a name is the open pipeline problem.
 - Imported into `local/ai.sqlite` with those fixes.
+
+## Haiku reads twice, Sonnet 5.6 edits (`sonnet_edit.py`)
+Where full Sonnet's $1.68 for Wuthering Heights went: input $0.68, thinking $0.30, written output $0.70. Input alone keeps it above Haiku's price, so Sonnet must not read the whole book.
+
+Now: one Haiku lean run (cast, sections, delivery, speakers, events), a second cheap Haiku read (events and speakers only), then Sonnet sees the event paragraphs and the lines where the reads differ or are blank. It writes the summary, settles those lines and joins names that are one person.
+
+Two Haiku runs (Huck 23-34): of 407 lines, a difference or a blank caught 12 of 15 wrong lines and all blanks, while flagging about a fifth of the lines.
+
+| | Full Sonnet 5.6 | Haiku x2 + Sonnet edit |
+|---|---|---|
+| Huck 23-34: summaries repaired (of 12) | 4 | 2 |
+| Huck: not matching the key, other names for the same person set aside (410 lines) | 7 wrong, 9 blank | about 12 wrong, 1 blank |
+| Wuthering Heights: summaries repaired (of 35) | 7 | 11 |
+| Wuthering Heights: not matching the key (1,299 lines) | 24 lines given to the dead mother, plus a few | 16, about 5 real |
+| Cost per 100k words, before check | $1.43 / $1.52 | $0.64 (WH) / $0.66 (Huck) |
+| With check | $1.57 | about $0.80 |
+
+- Costs count both Haiku reads. The WH run reused the older, dearer two-call Haiku run ($0.30/100k words); a one-call run costs $0.22.
+- The WH key is full Sonnet's output with hand fixes, so it leans to full Sonnet. The Huck key leans to Haiku.
+- Without the second read's events, repairs on Huck were 6 of 12; with them 2 of 12. One run each.
+- `DISABLE_PROMPT_CACHING=1` works for one-shot calls: no 1.25x cache-write price.
+- Sonnet 5.6 thinking cannot be switched off (docs: always on); about half of its output here.
+- Not tried: Batch API (half price, but billed through an API key, not the subscription).
