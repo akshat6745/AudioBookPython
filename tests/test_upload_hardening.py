@@ -29,9 +29,6 @@ class Storage:
     def put_object(self, Bucket, Key, Body, **_):
         self.files[Key] = Body
 
-    def delete_object(self, Bucket, Key):
-        self.files.pop(Key, None)
-
     def delete_objects(self, Bucket, Delete):
         for o in Delete["Objects"]:
             self.files.pop(o["Key"], None)

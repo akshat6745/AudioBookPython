@@ -349,11 +349,14 @@ def _delete_r2_keys(keys: list[str], slug: str) -> None:
         bucket = _r2_bucket()
         if not s3 or not bucket:
             return
-        for k in keys:
+        for i in range(0, len(keys), 1000):  # R2's limit per call
             try:
-                s3.delete_object(Bucket=bucket, Key=k)
-            except Exception:
-                pass
+                s3.delete_objects(
+                    Bucket=bucket,
+                    Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]},
+                )
+            except Exception as exc:
+                logger.warning("Book files not deleted", novel=slug, error=str(exc))
         # Also clean up any pre-rendered StyleTTS student audio and worker
         # manifests scoped to this exact novel slug.
         if hasattr(s3, "get_paginator"):

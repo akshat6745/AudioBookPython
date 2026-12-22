@@ -190,8 +190,8 @@ def _patch(monkeypatch, d1, deleted_r2=None):
     )
     if deleted_r2 is not None:
         class FakeS3:
-            def delete_object(self, Bucket, Key):
-                deleted_r2.append(Key)
+            def delete_objects(self, Bucket, Delete):
+                deleted_r2.extend(o["Key"] for o in Delete["Objects"])
 
         monkeypatch.setattr(novels_api, "_r2_client", lambda: FakeS3())
         monkeypatch.setattr(novels_api, "_r2_bucket", lambda: "test-bucket")
