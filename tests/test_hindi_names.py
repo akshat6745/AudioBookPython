@@ -60,3 +60,9 @@ def test_a_line_only_the_second_reader_named_is_asked_about():
     paras = ["राजाने कहा—‘जाओ’", "He called it a “tale”."]
     a, b = {"speakers": {}}, {"speakers": {"0": "दशरथ", "1": "Tom"}}
     assert E.doubtful(a, b, paras, {}) == {0: ["दशरथ"]}
+
+
+def test_a_paragraph_that_lost_its_opening_mark_stays_in_the_speech():
+    paras = ["‘राजन्! सुनिये।", "यह उचित नहीं है।", "‘आप सोचिये।’", "वे चुप रहे।", "‘अच्छा।’"]
+    assert E.carry_on({"0": "राम", "2": "राम", "4": "राम"}, paras) == {"1": "राम"}
+    assert E.carry_on({"0": "राम", "2": "सीता"}, paras) == {}

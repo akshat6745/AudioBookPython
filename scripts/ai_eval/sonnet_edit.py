@@ -129,6 +129,21 @@ def twice_running(sp, paras):
             and not SAYS.search(re.sub(r"“[^”]*(”|$)", "", paras[i]))]
 
 
+def carry_on(sp, paras):
+    """{paragraph: speaker} for a paragraph printed without its opening ‘ in the
+    middle of a Hindi speech: the one before opens ‘ and is not closed, and the
+    next one opens again with the same speaker."""
+    out = {}
+    for i in range(1, len(paras) - 1):
+        a, p, b = paras[i - 1], paras[i], paras[i + 1]
+        who = sp.get(str(i - 1))
+        if (HINDI.search(p) and who and who == sp.get(str(i + 1)) and not sp.get(str(i))
+                and "‘" not in p and "’" not in p
+                and a.lstrip().startswith("‘") and b.lstrip().startswith("‘") and "’" not in a):
+            out[str(i)] = who
+    return out
+
+
 def doubtful(a, b, paras, names):
     sa, sb = a.get("speakers") or {}, b.get("speakers") or {}
     out = {}
@@ -570,6 +585,7 @@ def main():
                 rec["edited_by"] = o.model
             join_people(rec, main_of)
             join_people(rec, join)
+            rec["speakers"].update(carry_on(rec["speakers"], text[c]))
             rec["same_names"] = same
             a[c] = rec
     for r in before.values():

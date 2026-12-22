@@ -15,3 +15,15 @@ Code: Hindi names are matched with endings and honorifics taken off (`insights.p
 `sonnet_edit.py` and `check_summaries.py`, epithets joined through `people/ramayana.txt`. Reviewed records:
 `downloads/ai_eval/haiku-cli/ramayana.reviewed.jsonl`; run with `downloads/ai_eval/haiku-cli/tools/chain_ram.sh`.
 Not imported. Recap and Ask have not been tried on Hindi.
+
+## Chapters 93-122 (Ayodhyakanda 11-40), 23 December
+
+32,515 words, 690 quoted paragraphs, all read by hand (each change of speaker against the line before it):
+
+- **Speakers**: 3 labels put right. Two were quoted people inside Siddhartha's story (the teller keeps his voice); one
+  was narration printed with a stray opening mark. 5 paragraphs inside a speech had lost their opening mark in print and
+  so had no speaker: `carry_on()` in `sonnet_edit.py` now fills those.
+- **Summaries**: the checker changed 10 of 30; 1 change had to be corrected (114). Much better than on the English books.
+- **Cost**: $0.61, of which about $0.04 was checking chapters 83-92 a second time by mistake (script fixed). The
+  5-hour window went from 17% to 27%, the week from 77% to 78%.
+- Reviewed so far: 83-122 (40 of 653). Next: Ayodhyakanda 41-119 = chapters 123-201.
