@@ -17,6 +17,7 @@ def parse_epub_content(epub_content: bytes) -> Tuple[Novel, List[Dict], List[Dic
     temp_path = f"/tmp/{uuid.uuid4()}.epub"
     with open(temp_path, "wb") as f:
         f.write(epub_content)
+    del epub_content  # can be 60 MB, on a server with little memory
     
     try:
         book = epub.read_epub(temp_path)

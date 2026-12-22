@@ -2,45 +2,72 @@
 
 Parsing is pure Python and can take many seconds. On a thread it holds the
 interpreter lock and slows every other request, so it gets its own low-priority
-process, one at a time per server worker, which is stopped if it takes too long.
+process, which is stopped if it takes too long. One runs at a time on the whole
+server (all its workers): a large book needs over 100 MB.
 
 `python -m app.services.epub_process` is that process: EPUB bytes on stdin,
 the pickled result of `parse_epub_content` on stdout.
 """
 
 import asyncio
+import fcntl
 import os
 import pickle
 import sys
-import weakref
+import tempfile
+import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from app.core.settings import settings
 
 _ROOT = Path(__file__).resolve().parents[2]
 _OK = b"OK"
-# One lock per event loop (tests run several).
-_locks: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+_LOCK_FILE = Path(tempfile.gettempdir()) / "speaking-books-epub.lock"
 
 
 class EpubTimeout(Exception):
     """Reading the book took longer than EPUB_PARSE_SECONDS."""
 
 
-async def parse_epub(content: bytes):
-    """`parse_epub_content(content)`, without holding up other requests."""
-    lock = _locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
-    async with lock:
+class EpubBusy(Exception):
+    """Other books kept the reader busy for EPUB_PARSE_SECONDS."""
+
+
+@asynccontextmanager
+async def _turn():
+    """Hold the lock file all server workers share. The system frees it if
+    this worker dies."""
+    give_up = time.monotonic() + settings.EPUB_PARSE_SECONDS
+    with open(_LOCK_FILE, "a") as lock:
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > give_up:
+                    raise EpubBusy() from None
+                await asyncio.sleep(0.2)
+        yield
+
+
+async def parse_epub(book):
+    """`parse_epub_content` on an open file, without holding up other requests.
+
+    The process reads the file itself, so this one never holds its contents.
+    """
+    async with _turn():
+        book.seek(0)
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "app.services.epub_process",
             cwd=_ROOT,
-            stdin=asyncio.subprocess.PIPE,
+            stdin=book.fileno(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
             out, err = await asyncio.wait_for(
-                process.communicate(content), settings.EPUB_PARSE_SECONDS
+                process.communicate(), settings.EPUB_PARSE_SECONDS
             )
         except asyncio.TimeoutError:
             raise EpubTimeout() from None

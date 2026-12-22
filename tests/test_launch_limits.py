@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import io
 import sys
+import tempfile
 import types
 import zipfile
 from pathlib import Path
@@ -36,6 +37,14 @@ def _dependency(function):
 def _request(forwarded=None, host="10.0.0.2"):
     headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
     return types.SimpleNamespace(headers=Headers(raw=headers), client=types.SimpleNamespace(host=host))
+
+
+def _on_disk(data):
+    """An upload as the web framework hands it over."""
+    out = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    out.write(data)
+    out.seek(0)
+    return out
 
 
 def _zip(files):
@@ -104,17 +113,17 @@ def test_uploads_are_limited_in_number_and_size(monkeypatch):
 
 
 def test_a_normal_epub_passes_the_check():
-    epub._check_epub(_zip({"META-INF/container.xml": b"<container/>"}))
+    epub._check_epub(io.BytesIO(_zip({"META-INF/container.xml": b"<container/>"})))
 
 
 def test_files_that_are_not_readable_epubs_get_a_clear_400():
     with pytest.raises(HTTPException) as exc:
-        epub._check_epub(_zip({"hi.txt": b"x"}))
+        epub._check_epub(io.BytesIO(_zip({"hi.txt": b"x"})))
     assert exc.value.status_code == 400
 
     # Capitals in the name are fine; the damaged contents are what's refused.
     damaged = _zip({"META-INF/container.xml": b"<container/>"})
-    book = UploadFile(filename="BOOK.EPUB", file=io.BytesIO(damaged), size=len(damaged))
+    book = UploadFile(filename="BOOK.EPUB", file=_on_disk(damaged), size=len(damaged))
     with pytest.raises(HTTPException) as exc:
         _run(epub.upload_epub(file=book, caller=_caller()))
     assert exc.value.status_code == 400 and "damaged" in exc.value.detail

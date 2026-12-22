@@ -12,7 +12,7 @@ from app.api.deps import AuthenticatedUser, get_current_user, require_admin
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
 from app.models.schemas import NovelUploadResponse, ImageInfo, NovelImagesResponse
-from app.services.epub_process import EpubTimeout, parse_epub
+from app.services.epub_process import EpubBusy, EpubTimeout, parse_epub
 from app.core.supabase_client import get_supabase_client   # still used for epub_images only
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import _r2_client, _r2_bucket
@@ -20,6 +20,7 @@ from app.services.novel_store import (
     COVER_THUMB_WIDTHS,
     cover_r2_key,
     cover_thumb_r2_key,
+    UploadInProgress,
     delete_cover_thumbs,
     store_novel,
 )
@@ -59,10 +60,10 @@ def _resolve_supabase_novel_id(supabase, novel_id: str) -> Optional[str]:
     return None
 
 
-def _check_epub(content: bytes) -> None:
+def _check_epub(book_file) -> None:
     """Refuse a file that is not an EPUB, or would not fit in memory unpacked."""
     try:
-        with zipfile.ZipFile(io.BytesIO(content)) as book:
+        with zipfile.ZipFile(book_file) as book:
             unpacked = sum(entry.file_size for entry in book.infolist())
             is_book = "META-INF/container.xml" in book.namelist()
     except zipfile.BadZipFile:
@@ -95,12 +96,17 @@ async def upload_epub(
         )
 
     try:
-        content = await file.read()
-        _check_epub(content)
+        # The file stays on disk: the server has no memory to spare for it.
+        _check_epub(file.file)
         try:
-            novel, chapters, images, cover_image = await parse_epub(content)
+            novel, chapters, images, cover_image = await parse_epub(file.file)
+        except EpubBusy:
+            raise HTTPException(
+                status_code=503,
+                detail="Other books are being added right now. Please try again in a few minutes.",
+            )
         except EpubTimeout:
-            logger.error("EPUB took too long to read", bytes=len(content))
+            logger.error("EPUB took too long to read", bytes=file.size)
             raise HTTPException(
                 status_code=400,
                 detail="This EPUB is too complex to read.",
@@ -177,6 +183,11 @@ async def upload_epub(
 
     except HTTPException:
         raise
+    except UploadInProgress:
+        raise HTTPException(
+            status_code=409,
+            detail="This book is still being added. Check your library in a few minutes.",
+        )
     except Exception as e:
         logger.error("Error processing EPUB file", error=str(e))
         raise HTTPException(

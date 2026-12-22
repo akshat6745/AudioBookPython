@@ -3,6 +3,7 @@
 
 import asyncio
 import io
+import tempfile
 import time
 import types
 import zipfile
@@ -24,14 +25,19 @@ ME = AuthenticatedUser(id="u1", username="reader")
 
 class Storage:
     def __init__(self):
-        self.files, self.fail_on = {}, None
+        self.files, self.fail_on, self.refuse = {}, None, set()
 
     def put_object(self, Bucket, Key, Body, **_):
         self.files[Key] = Body
 
     def delete_objects(self, Bucket, Delete):
+        errors = []
         for o in Delete["Objects"]:
-            self.files.pop(o["Key"], None)
+            if o["Key"] in self.refuse:
+                errors.append({"Key": o["Key"], "Code": "InternalError"})
+            else:
+                self.files.pop(o["Key"], None)
+        return {"Errors": errors} if errors else {}
 
 
 @pytest.fixture
@@ -100,6 +106,7 @@ def test_a_book_cut_short_is_hidden_then_completed_in_place(env):
         # Emma: broken by the old code. Dune: the server stopped mid-upload.
         d1.db.execute("DELETE FROM chapters WHERE novel_id = 'emma' AND chapter_number > 2")
         d1.db.execute("UPDATE novels SET total_chapters = 0 WHERE id = 'dune'")
+        d1.db.execute("UPDATE novels SET updated_at = datetime('now', '-11 minutes')")
         d1.db.execute("INSERT INTO user_progress (user_id, novel_id) VALUES ('u1', 'emma')")
         d1.db.commit()
         assert await _library() == ["emma"]
@@ -109,6 +116,89 @@ def test_a_book_cut_short_is_hidden_then_completed_in_place(env):
         assert len(d1.rows("SELECT * FROM user_progress")) == 1
 
     asyncio.run(flow())
+
+
+def test_a_retry_during_a_failing_upload_never_reports_a_lost_book(env, monkeypatch):
+    d1, r2 = env
+    halfway, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow_and_failing(*_):
+        halfway.set()
+        await go_on.wait()
+        raise RuntimeError("storage is down")
+
+    async def flow():
+        real = d1.execute
+
+        async def execute(sql, params=None):
+            if "INTO chapters" in sql and not go_on.is_set():
+                await slow_and_failing()
+            return await real(sql, params)
+
+        monkeypatch.setattr(d1, "execute", execute)
+        first = asyncio.create_task(_store("Dune"))
+        await halfway.wait()
+        with pytest.raises(novel_store.UploadInProgress):
+            await _store("Dune")
+        go_on.set()
+        with pytest.raises(RuntimeError):
+            await first
+        assert await _library() == [] and r2.files == {}
+        assert await _store("Dune") == "dune"   # at once: the failure cleaned up
+        assert await _library() == ["dune"] and len(r2.files) == 5
+
+    asyncio.run(flow())
+
+
+def test_an_upload_that_was_taken_over_leaves_the_new_one_alone(env):
+    d1, r2 = env
+
+    async def flow():
+        await _store("Dune")
+        await novel_store._give_up(d1, "dune", "an older claim", None, list(r2.files))
+        assert await _library() == ["dune"] and len(r2.files) == 5
+
+    asyncio.run(flow())
+
+
+def test_a_shorter_edition_replaces_a_cut_off_longer_one(env):
+    d1, _ = env
+
+    async def flow():
+        await _store("Dune", chapters=9)
+        d1.db.execute("UPDATE novels SET total_chapters = 0, updated_at = datetime('now', '-1 day')")
+        d1.db.commit()
+        await _store("Dune", chapters=5)
+        assert d1.rows("SELECT COUNT(*) AS n FROM chapters")[0]["n"] == 5
+
+    asyncio.run(flow())
+
+
+def test_files_the_storage_refuses_to_delete_are_logged(env, monkeypatch):
+    _, r2 = env
+    logged = []
+    monkeypatch.setattr(novel_store.logger, "error", lambda event, **info: logged.append(info))
+
+    async def flow():
+        await _store("Dune")
+        r2.refuse = {"novels/dune/chapter_2.txt.gz"}
+        await novels.delete_novel("dune", caller=ME)
+
+    asyncio.run(flow())
+    assert list(r2.files) == ["novels/dune/chapter_2.txt.gz"]
+    assert [(i["novel"], i["files"], i["error"]) for i in logged] == [("dune", 1, "InternalError")]
+
+
+def test_one_book_is_read_at_a_time(env, monkeypatch):
+    monkeypatch.setattr(settings, "EPUB_PARSE_SECONDS", 0.5)
+
+    async def flow():
+        async with epub_process._turn():
+            with pytest.raises(HTTPException) as exc:
+                await _upload(_epub(3))
+        return exc.value.status_code
+
+    assert asyncio.run(flow()) == 503
 
 
 def test_titles_in_other_scripts_get_their_own_ids(env):
@@ -147,7 +237,10 @@ def _epub(entries):
 
 
 def _upload(data):
-    return epub.upload_epub(UploadFile(io.BytesIO(data), filename="b.epub", size=len(data)), ME)
+    book = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    book.write(data)
+    book.seek(0)
+    return epub.upload_epub(UploadFile(book, filename="b.epub", size=len(data)), ME)
 
 
 def test_reading_a_heavy_book_leaves_the_server_responsive(env, monkeypatch):

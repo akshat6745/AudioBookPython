@@ -14,6 +14,7 @@ from app.services.novel_store import (
     COVER_THUMB_WIDTHS,
     cover_r2_key,
     cover_thumb_r2_key,
+    delete_r2_objects,
     generate_slug,
 )
 import aiohttp
@@ -349,14 +350,7 @@ def _delete_r2_keys(keys: list[str], slug: str) -> None:
         bucket = _r2_bucket()
         if not s3 or not bucket:
             return
-        for i in range(0, len(keys), 1000):  # R2's limit per call
-            try:
-                s3.delete_objects(
-                    Bucket=bucket,
-                    Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]},
-                )
-            except Exception as exc:
-                logger.warning("Book files not deleted", novel=slug, error=str(exc))
+        delete_r2_objects(s3, bucket, keys, slug)
         # Also clean up any pre-rendered StyleTTS student audio and worker
         # manifests scoped to this exact novel slug.
         if hasattr(s3, "get_paginator"):

@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import unicodedata
+from datetime import datetime, timezone
 from typing import Optional
 
 import structlog
@@ -55,6 +56,24 @@ def cover_thumb_r2_key(novel_slug: str, width: int) -> str:
     return f"{cover_r2_key(novel_slug)}.w{width}.webp"
 
 
+def delete_r2_objects(s3, bucket: str, keys: list, slug: str) -> None:
+    """Best-effort batch delete that logs every failure: R2 reports a file it
+    could not delete in the reply, not as an exception."""
+    for i in range(0, len(keys), 1000):   # R2's limit per call
+        batch = keys[i:i + 1000]
+        try:
+            reply = s3.delete_objects(
+                Bucket=bucket, Delete={"Objects": [{"Key": k} for k in batch], "Quiet": True}
+            )
+            errors = (reply or {}).get("Errors") or []
+        except Exception as exc:
+            logger.error("Book files not deleted", novel=slug, files=len(batch), error=str(exc))
+            continue
+        if errors:
+            logger.error("Book files not deleted", novel=slug, files=len(errors),
+                         first=errors[0].get("Key"), error=errors[0].get("Code"))
+
+
 def delete_cover_thumbs(novel_slug: str) -> None:
     """Best-effort: drop resized covers so they're rebuilt from the new one."""
     try:
@@ -75,24 +94,35 @@ async def _is_complete(d1, row: dict) -> bool:
     return stored[0]["n"] >= total
 
 
-async def _discard(d1, slug: str, r2_keys: list) -> None:
-    """Best-effort: remove a half-stored novel after a failure."""
-    for sql in ("DELETE FROM chapters WHERE novel_id = ?", "DELETE FROM novels WHERE id = ?"):
-        try:
-            await d1.execute(sql, [slug])
-        except Exception as exc:
-            logger.warning("Half-stored novel not removed", slug=slug, error=str(exc))
-            return   # still marked unfinished: the next upload takes it over
+class UploadInProgress(Exception):
+    """The same book is being stored by another request right now."""
 
-    def delete_files():
-        try:
-            for i in range(0, len(r2_keys), 1000):   # R2's limit per call
-                batch = [{"Key": key} for key in r2_keys[i:i + 1000]]
-                _r2_client().delete_objects(Bucket=_r2_bucket(), Delete={"Objects": batch})
-        except Exception as exc:
-            logger.warning("Files of a half-stored novel not removed", slug=slug, error=str(exc))
 
-    await asyncio.to_thread(delete_files)
+# An unfinished novel changed less than this long ago is still being stored.
+# Later, its upload was cut off (the server stopped) and may be taken over.
+_UPLOAD_LEASE = "-10 minutes"
+
+
+async def _holds(d1, slug: str, claim: str) -> bool:
+    rows = await d1.query("SELECT updated_at FROM novels WHERE id = ?", [slug])
+    return bool(rows) and rows[0]["updated_at"] == claim
+
+
+async def _give_up(d1, slug: str, claim: str, taken_from: Optional[str], r2_keys: list) -> None:
+    """Best-effort clean-up after a failure: remove the novel, or hand back one
+    that was being completed. Its row goes last, as it keeps other uploads of
+    the same book away until then."""
+    try:
+        if not await _holds(d1, slug, claim):
+            return
+        if taken_from is not None:
+            await d1.execute("UPDATE novels SET updated_at = ? WHERE id = ?", [taken_from, slug])
+            return
+        await d1.execute("DELETE FROM chapters WHERE novel_id = ?", [slug])
+        await asyncio.to_thread(delete_r2_objects, _r2_client(), _r2_bucket(), r2_keys, slug)
+        await d1.execute("DELETE FROM novels WHERE id = ?", [slug])
+    except Exception as exc:
+        logger.warning("Half-stored novel not removed", slug=slug, error=str(exc))
 
 
 async def store_novel(
@@ -108,7 +138,8 @@ async def store_novel(
     All or nothing: the novel counts as having 0 chapters (so no library shows
     it) until every chapter is stored, and is removed again if one fails. An
     earlier upload that was cut off is completed under its own slug, which
-    keeps the reader's place in it.
+    keeps the reader's place in it. Raises UploadInProgress while another
+    request stores the same book.
 
     `user_id` is None for unowned novels (e.g. the public-domain catalogue);
     `is_public` makes the novel visible in every user's library.
@@ -119,7 +150,9 @@ async def store_novel(
     # ── Check if novel already exists in D1 ───────────────────────────────
     if user_id is None:
         existing = await d1.query(
-            "SELECT id, total_chapters, user_id FROM novels WHERE id = ?", [slug]
+            "SELECT id, total_chapters, user_id, updated_at, "
+            f"updated_at > datetime('now', '{_UPLOAD_LEASE}') AS fresh "
+            "FROM novels WHERE id = ?", [slug]
         )
         if existing and existing[0].get("user_id") is not None:
             if (existing[0].get("total_chapters") or 0) > 0:
@@ -131,8 +164,9 @@ async def store_novel(
         # If another user or the public catalog owns `slug`, the collision
         # loop below assigns a distinct slug (e.g. `dune-1`) for this user.
         existing = await d1.query(
-            "SELECT id, total_chapters FROM novels "
-            "WHERE user_id = ? AND (id = ? OR LOWER(title) = LOWER(?))",
+            "SELECT id, total_chapters, updated_at, "
+            f"updated_at > datetime('now', '{_UPLOAD_LEASE}') AS fresh "
+            "FROM novels WHERE user_id = ? AND (id = ? OR LOWER(title) = LOWER(?))",
             [user_id, slug, novel.title],
         )
     unfinished = None
@@ -141,10 +175,19 @@ async def store_novel(
             continue   # stored before titles in other scripts got an id: unusable
         if await _is_complete(d1, row):
             return None
-        unfinished = unfinished or row["id"]
+        if row["fresh"]:
+            raise UploadInProgress()
+        unfinished = unfinished or row
 
+    claim = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     if unfinished:
-        slug = unfinished
+        slug = unfinished["id"]
+        await d1.execute(
+            "UPDATE novels SET updated_at = ? WHERE id = ? AND updated_at IS ?",
+            [claim, slug, unfinished["updated_at"]],
+        )
+        if not await _holds(d1, slug, claim):
+            raise UploadInProgress()
         logger.info("Completing an unfinished upload", slug=slug)
     else:
         # Make slug unique if collision
@@ -162,9 +205,9 @@ async def store_novel(
             """
             INSERT INTO novels
                 (id, title, author, language, total_chapters, user_id, is_public, created_at, updated_at)
-            VALUES (?, ?, ?, 'en', ?, ?, ?, datetime('now'), datetime('now'))
+            VALUES (?, ?, ?, 'en', ?, ?, ?, datetime('now'), ?)
             """,
-            [slug, novel.title, novel.author or "Unknown", 0, user_id, int(is_public)],
+            [slug, novel.title, novel.author or "Unknown", 0, user_id, int(is_public), claim],
         )
         logger.info("Inserted novel into D1", slug=slug, chapters=len(chapters))
 
@@ -202,16 +245,24 @@ async def store_novel(
     uploads = [asyncio.ensure_future(upload_chapter(c)) for c in chapters]
     try:
         await asyncio.gather(*uploads)
+        if unfinished:   # the cut-off upload may have been a longer edition
+            await d1.execute(
+                "DELETE FROM chapters WHERE novel_id = ? AND chapter_number > ?",
+                [slug, len(chapters)],
+            )
+        if not await _holds(d1, slug, claim):
+            raise UploadInProgress()
         await d1.execute(
-            "UPDATE novels SET total_chapters = ? WHERE id = ?", [len(chapters), slug]
+            "UPDATE novels SET total_chapters = ? WHERE id = ? AND updated_at = ?",
+            [len(chapters), slug, claim],
         )
     except BaseException:
         # Let the others stop first, or they would write after the clean-up.
         for task in uploads:
             task.cancel()
         await asyncio.gather(*uploads, return_exceptions=True)
-        if not unfinished:
-            await asyncio.shield(_discard(d1, slug, r2_keys))
+        await asyncio.shield(_give_up(
+            d1, slug, claim, unfinished["updated_at"] if unfinished else None, r2_keys))
         raise
 
     logger.info("Uploaded chapters to R2 + D1", slug=slug, count=len(chapters))

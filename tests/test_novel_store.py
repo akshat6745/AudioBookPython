@@ -138,7 +138,7 @@ class FakeD1:
     async def execute(self, sql, params=None):
         params = params or []
         if "INTO novels" in sql:
-            slug, title, author, total, user_id, is_public = params
+            slug, title, author, total, user_id, is_public, updated_at = params
             self.novels[slug] = {
                 "id": slug,
                 "title": title,
@@ -146,9 +146,14 @@ class FakeD1:
                 "total_chapters": total,
                 "user_id": user_id,
                 "is_public": is_public,
+                "updated_at": updated_at,
             }
         elif "INTO chapters" in sql:
             self.chapters.append(params)
+        elif sql.startswith("UPDATE novels SET updated_at"):
+            self.novels[params[1]]["updated_at"] = params[0]
+        elif sql.startswith("DELETE FROM chapters WHERE novel_id = ? AND chapter_number > ?"):
+            pass
         elif sql.startswith("UPDATE novels SET total_chapters"):
             self.novels[params[1]]["total_chapters"] = params[0]
         elif sql.startswith("UPDATE novels SET cover_url"):
@@ -240,7 +245,7 @@ def test_existing_novel_is_not_overwritten(monkeypatch):
 
 def test_an_empty_row_from_a_failed_import_is_completed(monkeypatch):
     d1 = FakeD1([{"id": "pride-and-prejudice", "title": "Pride and Prejudice", "total_chapters": 0,
-                  "user_id": None, "is_public": 1}])
+                  "user_id": None, "updated_at": "2026-01-01 00:00:00", "fresh": 0, "is_public": 1}])
     _patch(monkeypatch, d1)
 
     slug = _run(novel_store.store_novel(NOVEL, CHAPTERS, None, user_id=None, is_public=True))
