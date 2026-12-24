@@ -187,6 +187,8 @@ async def _limit_wrong_passwords(address: str, username: str) -> dict:
 async def user_login(request: UserLoginRequest, address: str = Depends(client_address)):
     attempt = await _limit_wrong_passwords(address, request.username)
     user = await _get_user(request.username)
+    if not user and request.username != request.username.strip():
+        user = await _get_user(request.username.strip())   # sign-up drops the spaces too
     if not user:
         raise HTTPException(status_code=401, detail=_INVALID_CREDENTIALS)
 
@@ -245,6 +247,8 @@ async def register_user(request: UserRegisterRequest):
         )
         return {"status": "success", "message": "User registered successfully"}
     except Exception as e:
+        if "UNIQUE" in str(e).upper():   # taken since the check above (a double tap)
+            raise HTTPException(status_code=400, detail="Username already exists")
         logger.error("Error registering user in D1", error=str(e))
         raise HTTPException(status_code=500, detail="Registration failed")
 

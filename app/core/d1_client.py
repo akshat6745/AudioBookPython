@@ -8,6 +8,21 @@ from typing import Optional
 from app.core.settings import settings
 
 
+def _first_result(resp: httpx.Response) -> dict:
+    """The statement's result. A refused statement comes back as HTTP 400 with
+    the reason in the body ("UNIQUE constraint failed: ..."), which callers
+    check for, so that is read before the status."""
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    if not data.get("success"):
+        if not data.get("errors"):
+            resp.raise_for_status()
+        raise RuntimeError(f"D1 error: {data.get('errors')}")
+    return data["result"][0]
+
+
 class D1Client:
     """Async wrapper around the Cloudflare D1 REST API."""
 
@@ -36,11 +51,7 @@ class D1Client:
             headers=self._headers,
             json={"sql": sql, "params": params or []},
         )
-        resp.raise_for_status()
-        data = resp.json()
-        if not data.get("success"):
-            raise RuntimeError(f"D1 error: {data.get('errors')}")
-        return data["result"][0].get("results", [])
+        return _first_result(resp).get("results", [])
 
     async def execute(self, sql: str, params: list = None) -> dict:
         """Run INSERT / UPDATE / DELETE — returns meta dict."""
@@ -49,11 +60,7 @@ class D1Client:
             headers=self._headers,
             json={"sql": sql, "params": params or []},
         )
-        resp.raise_for_status()
-        data = resp.json()
-        if not data.get("success"):
-            raise RuntimeError(f"D1 error: {data.get('errors')}")
-        return data["result"][0].get("meta", {})
+        return _first_result(resp).get("meta", {})
 
     async def close(self):
         await self._http.aclose()

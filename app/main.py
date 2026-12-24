@@ -153,7 +153,8 @@ async def global_exception_handler(request: Request, exc: Exception):
     logger.error("Global exception handler caught error", error=str(exc), path=request.url.path)
     return JSONResponse(
         status_code=500,
-        content={"message": "Internal Server Error", "detail": str(exc)},
+        # The text of the error can name our accounts and servers: log only.
+        content={"message": "Internal Server Error", "detail": "Internal Server Error"},
     )
 
 app.include_router(novels.router)
