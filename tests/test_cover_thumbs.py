@@ -1,6 +1,7 @@
 """Cover thumbnails: sizing, WebP output, caching, ETag/304, invalidation."""
 import asyncio
 import io
+import time
 
 import pytest
 from PIL import Image
@@ -114,7 +115,7 @@ def test_expired_cache_entry_is_refetched(monkeypatch):
     calls = _wire(monkeypatch, {})
     _run(epub.get_novel_cover("wok", w=240, if_none_match=None))
     data, ct, _ = epub._thumb_cache["wok@240"]
-    epub._thumb_cache["wok@240"] = (data, ct, 0.0)  # long ago
+    epub._thumb_cache["wok@240"] = (data, ct, time.monotonic() - epub._THUMB_CACHE_TTL - 1)  # long ago
     _run(epub.get_novel_cover("wok", w=240, if_none_match=None))
     assert len(calls["get"]) == 2
 
