@@ -180,7 +180,7 @@ async def _resolve_caller_student_slug(slug: str, caller: AuthenticatedUser) -> 
         caller_user_id = user_rows[0]["id"]
 
         owned_rows = await d1.query(
-            "SELECT id, title FROM novels WHERE user_id = ?",
+            "SELECT id, title FROM novels WHERE user_id = ? AND total_chapters > 0",
             [caller_user_id],
         )
         for row in owned_rows:

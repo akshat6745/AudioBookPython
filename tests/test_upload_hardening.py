@@ -11,7 +11,7 @@ import zipfile
 import pytest
 from fastapi import HTTPException, UploadFile
 
-from app.api import deps, epub, novels, user
+from app.api import deps, epub, novels, student_audio, user
 from app.api.deps import AuthenticatedUser
 from app.core import rate_limit
 from app.core.local_d1 import LocalD1Client
@@ -341,5 +341,45 @@ def test_a_deleted_accounts_token_never_opens_a_new_account_of_that_name(env, mo
         deps._seen_accounts.clear()
         monkeypatch.setattr(d1, "query", down)
         assert (await deps.get_current_user(request, signed_in("u3"))).id == "u3"
+
+    asyncio.run(flow())
+
+
+def test_a_public_book_opens_while_an_own_copy_of_it_is_unfinished(env, monkeypatch):
+    """The library hides the unfinished copy, so the shared slug and title mean
+    the public book, for its recorded audio too."""
+    d1, _ = env
+    for name in ("CF_ACCOUNT_ID", "D1_DATABASE_ID", "CF_API_TOKEN"):
+        monkeypatch.setattr(settings, name, "x", raising=False)
+    monkeypatch.setattr(student_audio, "get_d1_client", lambda: d1)
+
+    async def flow():
+        await _store("Dune", user_id=None)
+        d1.db.execute("UPDATE novels SET is_public = 1")
+        d1.db.commit()
+        assert await _store("Dune") == "dune-1"
+        assert await novels.resolve_novel_id(d1, "dune", username="reader") == "dune-1"
+        d1.db.execute("UPDATE novels SET total_chapters = 0 WHERE id = 'dune-1'")
+        d1.db.commit()
+        assert await _library() == ["dune"]
+        for name in ("dune", "Dune"):
+            assert await novels.resolve_novel_id(d1, name, username="reader") == "dune"
+        assert await student_audio._resolve_caller_student_slug("dune", ME) == "dune"
+
+    asyncio.run(flow())
+
+
+def test_two_listed_books_whose_titles_give_one_slug_both_open(env):
+    d1, _ = env
+
+    async def flow():
+        await _store("Alice\u2019s Adventures", user_id=None)
+        d1.db.execute("UPDATE novels SET is_public = 1")
+        d1.db.commit()
+        assert await _store("Alice's Adventures") == "alice-s-adventures-1"
+        listed = await _library()
+        assert sorted(listed) == ["alice-s-adventures", "alice-s-adventures-1"]
+        for slug in listed:
+            assert await novels.resolve_novel_id(d1, slug, username="reader") == slug
 
     asyncio.run(flow())

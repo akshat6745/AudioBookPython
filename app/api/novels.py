@@ -237,33 +237,39 @@ async def resolve_novel_id(
         if owned_exact:
             return owned_exact[0]["id"]
 
+        pub_exact = await d1.query(
+            "SELECT id, title FROM novels WHERE id = ? AND is_public = 1",
+            [name],
+        )
+        pub_title = (pub_exact[0].get("title") or "").strip().lower() if pub_exact else None
+
         # 2. Title or base-slug match owned by the caller (so when 2 users upload
-        #    the same book, each user resolves to the version they uploaded)
+        #    the same book, each user resolves to the version they uploaded).
+        #    As in the library: an unfinished upload (0 chapters) doesn't count,
+        #    and only an equal title replaces the public book of that slug.
         owned_rows = await d1.query(
-            "SELECT id, title FROM novels WHERE user_id = ?",
+            "SELECT id, title FROM novels WHERE user_id = ? AND total_chapters > 0",
             [user_id],
         )
         needle = name.strip().lower()
         for row in owned_rows:
             title = (row.get("title") or "").strip()
-            if title.lower() == needle or generate_slug(title) == needle:
+            if title.lower() == needle or (
+                generate_slug(title) == needle and pub_title in (None, title.lower())
+            ):
                 return row["id"]
 
         # 3. Public novel by exact slug
-        pub_exact = await d1.query(
-            "SELECT id FROM novels WHERE id = ? AND is_public = 1",
-            [name],
-        )
         if pub_exact:
             return pub_exact[0]["id"]
 
         # 4. Public novel by case-insensitive title
-        pub_title = await d1.query(
+        pub_named = await d1.query(
             "SELECT id FROM novels WHERE LOWER(title) = LOWER(?) AND is_public = 1",
             [name],
         )
-        if pub_title:
-            return pub_title[0]["id"]
+        if pub_named:
+            return pub_named[0]["id"]
 
         raise HTTPException(status_code=404, detail=f"Novel '{name}' not found")
 
