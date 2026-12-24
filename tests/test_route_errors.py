@@ -270,3 +270,54 @@ def test_a_double_first_google_sign_in_gives_one_account(d1, monkeypatch, head_s
     assert [r["username"] for r in replies] == ["new@example.com"] * 2
     assert all(r["googleLinked"] for r in replies)
     assert len(d1.rows("SELECT id FROM users WHERE google_sub = 'g1'")) == 1
+
+
+def test_leaving_before_the_first_sound_stops_the_speech(monkeypatch):
+    """The apps drop their requests when the listener skips ahead or changes
+    the voice; the speech for them must not keep the slots busy."""
+    from app.main import app
+
+    running = []
+
+    class Communicate:
+        def __init__(self, *_):
+            pass
+
+        async def stream(self):
+            running.append(1)
+            try:
+                await asyncio.Event().wait()   # still being made
+                yield
+            finally:
+                running.pop()
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", Communicate)
+    monkeypatch.setitem(app.dependency_overrides, tts._tts_rate_limit, lambda: ME)
+
+    async def flow():
+        gone = asyncio.Event()
+        messages = [{"type": "http.request", "body": b'{"text": "Hello there."}'}]
+
+        async def receive():
+            if messages:
+                return messages.pop()
+            await gone.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(_):
+            pass
+
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+                 "path": "/tts-dual-voice", "raw_path": b"/tts-dual-voice", "query_string": b"",
+                 "headers": [(b"content-type", b"application/json")], "client": ("1.1.1.1", 1),
+                 "server": ("test", 80), "scheme": "http", "root_path": ""}
+        request = asyncio.create_task(app(scope, receive, send))
+        while not running:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)   # a listener who waits is served
+        assert running == [1]
+        gone.set()
+        await asyncio.wait({request}, timeout=3)
+        assert running == [] and request.done()
+
+    asyncio.run(flow())

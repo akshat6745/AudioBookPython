@@ -1,4 +1,4 @@
-from fastapi import APIRouter, HTTPException, Body, Depends
+from fastapi import APIRouter, HTTPException, Body, Depends, Request
 from fastapi.responses import StreamingResponse
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.core.rate_limit import rate_limit
@@ -8,6 +8,7 @@ import edge_tts
 import re
 import asyncio
 import time
+from typing import Optional
 import structlog
 
 logger = structlog.get_logger()
@@ -85,15 +86,34 @@ async def list_tts_voices(
     return {"voices": voices}
 
 
+async def _first_audio(speech, http: Optional[Request]) -> Optional[bytes]:
+    """The first piece, or None if there is none. Gives up when the listener has
+    gone (a skipped chapter): nothing else notices before the reply starts, and
+    unwanted speech would keep the slots busy for others."""
+    first = asyncio.ensure_future(anext(speech, None))
+    tasks = {first}
+    if http is not None:   # the body has been read: the next message is the hang-up
+        tasks.add(asyncio.ensure_future(http.receive()))
+    try:
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if not first.done():
+            raise HTTPException(status_code=499, detail="The listener has gone")
+        return first.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+
+
 @router.post("/tts-dual-voice")
 async def text_to_speech_dual_voice_post(
     request: TTSDualVoiceRequest = Body(...),
     caller: AuthenticatedUser = Depends(_tts_rate_limit),
+    http: Request = None,
 ):
     speech = text_to_speech_dual_voice(request.text, request.paragraphVoice, request.dialogueVoice)
     # Wait for the first audio: once the reply has started, a failure can only
     # look like an empty file.
-    first = await anext(speech, None)
+    first = await _first_audio(speech, http)
     if first is None:
         raise HTTPException(status_code=502, detail="No audio could be made for this text")
 
