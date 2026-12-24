@@ -16,14 +16,7 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "ai_eval"))
 import haiku_lean as L  # noqa: E402
 
-try:  # the eval copy of insights.py is identical; use it so no app imports are needed
-    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts", "ai_eval", "kaggle"))
-    os.environ.setdefault("EVAL_INPUT_ROOT", os.path.join(
-        os.path.dirname(__file__), "..", "downloads", "ai_eval", "qwen4ar", "input"))
-    import run_eval as R  # noqa: E402
-    I = R.load_insights()
-except Exception:  # pragma: no cover
-    from app.services.ai import insights as I  # noqa: E402
+from app.services.ai import insights as I  # noqa: E402
 
 
 # ── output conversion ────────────────────────────────────────────────────────
