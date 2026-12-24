@@ -189,3 +189,35 @@ def test_a_retry_does_not_repeat_the_start_of_the_speech(monkeypatch):
 def test_a_missing_chapter_is_not_found_when_read_aloud(d1):
     error = _fails(novels.novel_with_tts("dune", 99, "a", "b", caller=ME))
     assert error.status_code == 404
+
+
+def test_leaving_a_chapter_download_stops_its_speech(d1, monkeypatch):
+    """The rest of the chapter would keep every speech slot busy for others."""
+    async def chapter(*_, **__):
+        return {"chapterTitle": "One", "content": [f"Paragraph {i}" for i in range(5)]}
+
+    running = set()
+
+    async def speech(text, *_):
+        running.add(text)
+        try:
+            if text != "One":
+                await asyncio.Event().wait()   # still being made
+            yield b"audio"
+        finally:
+            running.discard(text)
+
+    monkeypatch.setattr(novels, "fetch_chapter", chapter)
+    monkeypatch.setattr(novels, "text_to_speech_dual_voice", speech)
+
+    async def flow():
+        reply = await novels.novel_with_tts("dune", 1, "a", "b", caller=ME)
+        body = reply.body_iterator
+        assert await anext(body) == b"audio"
+        assert len(running) == 5
+        await body.aclose()   # the listener is gone
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert running == set()
+
+    asyncio.run(flow())

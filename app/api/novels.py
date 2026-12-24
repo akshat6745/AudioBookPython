@@ -613,11 +613,10 @@ async def novel_with_tts(
                 for task in tasks:
                     for chunk in await task:
                         yield chunk
-            except Exception:
+            finally:   # also when the listener has gone: not an Exception
                 for t in tasks:
                     if not t.done():
                         t.cancel()
-                raise
 
         return StreamingResponse(
             audio_generator(),
