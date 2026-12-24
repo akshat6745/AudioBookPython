@@ -70,7 +70,7 @@ def extract_chapters_from_spine(book) -> List[Dict]:
             # Get the item from the book
             item = book.get_item_with_id(item_id)
             
-            if not item or item.get_type() != ebooklib.ITEM_DOCUMENT:
+            if not item or not is_document(item):
                 continue
             
             # Skip obvious non-chapter files
@@ -80,11 +80,7 @@ def extract_chapters_from_spine(book) -> List[Dict]:
                 pass
             
             # Parse the HTML content
-            soup = BeautifulSoup(item.content, 'html.parser')
-            
-            # Remove unwanted tags
-            for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
-                tag.decompose()
+            soup = _page(item)
             
             # Extract title from the content
             title = extract_chapter_title_from_content(soup) or f"Chapter {chapter_number}"
@@ -145,4 +141,4 @@ def extract_content_from_soup(soup: BeautifulSoup) -> List[str]:
     
     return extract_content_from_elements(children)
 
-from app.services.epub_parser import extract_content_from_elements  # noqa: E402  (one copy)
+from app.services.epub_parser import _page, extract_content_from_elements, is_document  # noqa: E402  (one copy)

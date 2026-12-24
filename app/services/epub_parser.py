@@ -1,9 +1,14 @@
 import ebooklib
 from ebooklib import epub
 from bs4 import BeautifulSoup, Tag, NavigableString, Comment
+from bs4.element import CData, PreformattedString
+from functools import lru_cache
+import posixpath
 import re
 import os
+from types import SimpleNamespace
 from typing import List, Dict, Tuple, Optional
+from urllib.parse import unquote
 import threading
 import uuid
 from app.models.schemas import Chapter, Novel
@@ -26,8 +31,8 @@ def parse_epub_content(epub_content: bytes) -> Tuple[Novel, List[Dict], List[Dic
             os.remove(temp_path)
     
     # Extract metadata
-    title = book.get_metadata('DC', 'title')[0][0] if book.get_metadata('DC', 'title') else "Unknown Title"
-    author = book.get_metadata('DC', 'creator')[0][0] if book.get_metadata('DC', 'creator') else "Unknown Author"
+    title = _metadata(book, 'title') or "Unknown Title"
+    author = _metadata(book, 'creator') or "Unknown Author"
     
     # CSS classes that italicise text, for marking wholly italic paragraphs
     _STYLE.italic, _STYLE.normal = _font_style_classes(book)
@@ -52,6 +57,35 @@ def parse_epub_content(epub_content: bytes) -> Tuple[Novel, List[Dict], List[Dic
 
     return novel, firestore_chapters, [], cover_image
 
+def _metadata(book, name: str) -> Optional[str]:
+    """The first one that isn't blank."""
+    return next((value.strip() for value, *_ in book.get_metadata('DC', name) or []
+                 if value and value.strip()), None)
+
+
+def is_document(item) -> bool:
+    """A page of text. ebooklib only knows them by the EPUB media type; older
+    books say text/html."""
+    return item.get_type() == ebooklib.ITEM_DOCUMENT or getattr(item, 'media_type', '') == 'text/html'
+
+
+_NOT_TEXT = ['script', 'style', 'nav', 'header', 'footer']
+
+
+def _page(item) -> BeautifulSoup:
+    """A page without its page furniture. Ids in there stay as empty anchors,
+    since a TOC may point at a heading inside <header>."""
+    soup = BeautifulSoup(item.content, 'html.parser')
+    for tag in soup(_NOT_TEXT):
+        if tag.decomposed:
+            continue
+        for marked in [tag, *tag.find_all(id=True)]:
+            if marked.get('id'):
+                tag.insert_before(soup.new_tag('a', id=marked['id']))
+        tag.decompose()
+    return soup
+
+
 def extract_chapters_from_toc(book) -> List[Dict]:
     """
     Extract chapters from the EPUB's table of contents.
@@ -61,62 +95,37 @@ def extract_chapters_from_toc(book) -> List[Dict]:
     chapters = []
     chapter_number = 1
     
-    # Flatten the TOC structure
-    toc_entries = flatten_toc(toc)
+    # Flatten the TOC structure (ebooklib gives a single link for an empty one)
+    documents = {it.file_name: it for it in book.get_items() if is_document(it)}
+    toc_entries = _with_file_names(flatten_toc(toc) if isinstance(toc, (list, tuple)) else [], documents)
+
+    @lru_cache(maxsize=4)   # entries often share a file; all pages at once is too much memory
+    def page(file_name):
+        return _page(documents[file_name])
 
     # A TOC entry often points at the first of several files (a novella split
     # into part0006..part0010). Each entry therefore also takes the following
     # spine files, up to the file where the next entry starts.
     spine_items = _spine_documents(book)
     spine_pos = {it.file_name: i for i, it in enumerate(spine_items)}
-    toc_entries = _move_end_of_file_anchors(toc_entries, spine_items, spine_pos)
+    toc_entries = _move_end_of_file_anchors(toc_entries, spine_items, spine_pos, page)
+    toc_entries = _one_entry_per_place(toc_entries, page)
     starts = [_spine_index(spine_pos, getattr(e, 'href', None)) for e in toc_entries]
     
     # Process each TOC entry
     for entry_index, entry in enumerate(toc_entries):
         try:
-            # Get the title
-            title = entry.title.strip() if hasattr(entry, 'title') else f"Chapter {chapter_number}"
-            
-            # Get the href (file path)
-            href = entry.href if hasattr(entry, 'href') else None
-            if not href:
-                continue
-            
-            # Extract the file name from href (remove anchor if present)
-            file_name = href.split('#')[0]
-            
-            # Find the corresponding item in the book
-            item = None
-            for book_item in book.get_items_of_type(ebooklib.ITEM_DOCUMENT):
-                if book_item.file_name == file_name or book_item.file_name.endswith(file_name):
-                    item = book_item
-                    break
-            
-            if not item:
-                continue
-            
-            # Parse the HTML content
-            soup = BeautifulSoup(item.content, 'html.parser')
-            
-            # Remove unwanted tags
-            for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
-                tag.decompose()
-            
-            # If there's an anchor in the href, try to extract content from that point
-            anchor = None
-            if '#' in href:
-                anchor = href.split('#')[1]
+            file_name, _, anchor = entry.href.partition('#')
+
+            soup = page(file_name)
+            title = (entry.title or '').strip() or extract_chapter_title(soup) or f"Chapter {chapter_number}"
             
             # Extract content, stopping where the next entry starts when it
             # is an anchor in this same file.
             stop_anchor = _next_anchor_in_file(toc_entries, entry_index, file_name)
-            content = extract_content_from_soup(soup, anchor, stop_anchor)
+            content = extract_content_from_soup(soup, anchor or None, stop_anchor)
             for extra in _continuation_items(spine_items, starts, entry_index):
-                extra_soup = BeautifulSoup(extra.content, 'html.parser')
-                for tag in extra_soup(['script', 'style', 'nav', 'header', 'footer']):
-                    tag.decompose()
-                content.extend(extract_content_from_soup(extra_soup))
+                content.extend(extract_content_from_soup(page(extra.file_name)))
             content.extend(_lead_in_of_next_file(spine_items, starts, toc_entries, entry_index))
             
             if content and len(''.join(content).strip()) > 50:  # Only add if there's substantial content
@@ -143,9 +152,56 @@ def _spine_documents(book) -> List:
     items = []
     for item_id, *_ in book.spine:
         item = book.get_item_with_id(item_id)
-        if item is not None and item.get_type() == ebooklib.ITEM_DOCUMENT:
+        if item is not None and is_document(item):
             items.append(item)
     return items
+
+
+def _with_file_names(toc_entries: List, documents: Dict) -> List:
+    """The entries with each href's file as the book names it: a TOC may write
+    it %-encoded, or relative to its own folder. Entries whose file isn't in
+    the book are left out."""
+    out = []
+    for e in toc_entries:
+        name, _, anchor = (getattr(e, 'href', None) or '').partition('#')
+        plain = re.sub(r'^(\.\./)+', '', posixpath.normpath(unquote(name))) if name else ''
+        found = next((n for n in (name, plain) if n in documents), None)
+        if found is None and plain:
+            found = next((n for n in documents if n.endswith('/' + plain)), None)
+        if found is None and plain:
+            same_base = [n for n in documents if posixpath.basename(n) == posixpath.basename(plain)]
+            found = same_base[0] if len(same_base) == 1 else None
+        if found is not None:
+            href = f"{found}#{unquote(anchor)}" if anchor else found
+            out.append(SimpleNamespace(title=getattr(e, 'title', None), href=href))
+    return out
+
+
+def _one_entry_per_place(toc_entries: List, page) -> List:
+    """No text twice. "Part One" and its "Chapter 1" often point at the same
+    place: the last of such a run keeps it. An anchor the file doesn't have
+    means the top of the file, unless an earlier entry is already in there."""
+    out, places, files = [], [], set()
+    for e in toc_entries:
+        name, _, anchor = e.href.partition('#')
+        href, place = e.href, (name, None)
+        if anchor:
+            soup = page(name)
+            element = _find_anchor(soup, anchor)
+            if element is None:
+                if name in files:
+                    continue
+                href = name
+            elif _within_body(element, soup.find('body') or soup) is not None:
+                place = (name, anchor)
+        entry = SimpleNamespace(title=e.title, href=href)
+        if places and places[-1] == place:
+            out[-1] = entry
+        elif place not in places:
+            out.append(entry)
+            places.append(place)
+            files.add(name)
+    return out
 
 
 def _spine_index(spine_pos: Dict[str, int], href: Optional[str]) -> Optional[int]:
@@ -170,9 +226,7 @@ def _guard_coverage(book, chapters: List[Dict]) -> List[Dict]:
     is never silently cut short."""
     total = 0
     for item in _spine_documents(book):
-        soup = BeautifulSoup(item.content, 'html.parser')
-        for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
-            tag.decompose()
+        soup = _page(item)
         total += len((soup.find('body') or soup).get_text(" ").split())
     if total < 2000 or _words(chapters) >= 0.8 * total:
         return chapters
@@ -185,13 +239,11 @@ def _guard_coverage(book, chapters: List[Dict]) -> List[Dict]:
     return chapters
 
 
-def _move_end_of_file_anchors(toc_entries: List, spine_items: List, spine_pos: Dict[str, int]) -> List:
+def _move_end_of_file_anchors(toc_entries: List, spine_items: List, spine_pos: Dict[str, int], page) -> List:
     """Calibre splits sometimes leave a chapter's anchor on an empty marker at
     the END of the previous file. Such an entry really starts at the next spine
     file; return entries with that href corrected (others unchanged)."""
-    from types import SimpleNamespace
     out = []
-    soups: Dict[str, BeautifulSoup] = {}
     for e in toc_entries:
         href = getattr(e, 'href', None)
         new_href = href
@@ -199,14 +251,11 @@ def _move_end_of_file_anchors(toc_entries: List, spine_items: List, spine_pos: D
             name, _, anchor = href.partition('#')
             i = _spine_index(spine_pos, href)
             if i is not None and i + 1 < len(spine_items):
-                item = spine_items[i]
-                soup = soups.get(item.file_name)
-                if soup is None:
-                    soup = soups[item.file_name] = BeautifulSoup(item.content, 'html.parser')
+                soup = page(spine_items[i].file_name)
                 body = soup.find('body') or soup
                 start = _within_body(_find_anchor(soup, anchor), body)
                 if start is not None:
-                    after = ''.join(extract_content_from_elements(_blocks_from(start, body)))
+                    after = ''.join(extract_content_from_elements(_between(body, _block_of(start, body))))
                     whole = ''.join(extract_content_from_soup(soup))
                     # A trailing marker: the file's text is before it, none
                     # after. (A short title page has little text either side.)
@@ -244,30 +293,50 @@ def _within_body(element, body):
     return element if body in element.parents else None
 
 
-def _child_containing(container, element):
-    """The direct child of `container` that is or contains `element`."""
+_BLOCK_NAMES = {'p', 'div', 'section', 'article', 'aside', 'blockquote', 'main', 'center', 'address',
+                'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hgroup', 'li', 'ul', 'ol', 'dl', 'dt', 'dd',
+                'table', 'caption', 'thead', 'tbody', 'tfoot', 'tr', 'pre', 'figure', 'figcaption',
+                'details', 'summary', 'form', 'fieldset'}
+
+
+def _block_of(element, body):
+    """The block an anchor marks: the paragraph or heading around it, or the
+    anchor itself when it stands between blocks."""
     node = element
-    while node is not None and node.parent is not container:
+    while (node.parent is not body and node.name not in _BLOCK_NAMES
+           and node.parent.find(list(_BLOCK_NAMES), recursive=False) is None):
         node = node.parent
     return node
 
 
-_BLOCK_NAMES = {'p', 'div', 'section', 'article', 'aside', 'blockquote',
-                'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'table', 'ul', 'ol'}
+def _between(body, start=None, stop=None) -> List:
+    """The nodes from `start` (None: the top) up to `stop` (None, or a place
+    before `start`: the end), in reading order, whatever they are nested in.
+    A None in the list is the edge of a block that is only partly taken."""
+    if start is not None and start is stop:
+        return []
+    out = []
+    started = start is None
+    around_start = {id(p) for p in start.parents} if start is not None else set()
+    around_stop = {id(p) for p in stop.parents} if stop is not None else set()
 
+    def visit(container) -> bool:
+        nonlocal started
+        for child in container.children:
+            if started and child is stop:
+                return True
+            started = started or child is start
+            if started and id(child) not in around_stop:
+                out.append(child)
+            elif id(child) in around_stop or id(child) in around_start:
+                out.append(None)
+                if visit(child):
+                    return True
+                out.append(None)
+        return False
 
-def _blocks_from(start, body) -> List:
-    """`start`'s block, then everything after it in document order."""
-    node = start
-    while (node.parent is not None and node.parent is not body
-           and getattr(node, 'name', None) not in _BLOCK_NAMES):
-        node = node.parent
-    out = [node]
-    cur = node
-    while cur is not None and cur is not body:
-        out.extend(cur.next_siblings)
-        cur = cur.parent
-    return [c for c in out if not (isinstance(c, NavigableString) and not str(c).strip())]
+    visit(body)
+    return out
 
 
 def _continuation_items(spine_items: List, starts: List[Optional[int]], k: int) -> List:
@@ -301,29 +370,16 @@ def _lead_in_of_next_file(spine_items: List, starts: List[Optional[int]],
     anchor = (getattr(nxt, 'href', None) or '').partition('#')[2]
     if not anchor:
         return []
-    soup = BeautifulSoup(spine_items[end].content, 'html.parser')
-    for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
-        tag.decompose()
-    return extract_content_before(soup, anchor)
+    return extract_content_before(_page(spine_items[end]), anchor)
 
 
 def extract_content_before(soup: BeautifulSoup, stop_anchor: str) -> List[str]:
-    """The blocks of a file before the one holding `stop_anchor`."""
+    """The text of a file before the block holding `stop_anchor`."""
     body = soup.find('body') or soup
     stop = _within_body(_find_anchor(soup, stop_anchor), body)
     if stop is None:
         return []
-    container = body
-    while True:
-        kids = [c for c in container.children
-                if not (isinstance(c, NavigableString) and not str(c).strip())]
-        b = _child_containing(container, stop)
-        if b is None or b not in kids:
-            return []
-        if kids.index(b) == 0 and b is not stop and hasattr(b, 'children'):
-            container = b          # the anchor is inside the first block: look inside it
-            continue
-        return extract_content_from_elements(kids[:kids.index(b)])
+    return extract_content_from_elements(_between(body, None, _block_of(stop, body)))
 
 
 def flatten_toc(toc, result=None) -> List:
@@ -349,6 +405,10 @@ def flatten_toc(toc, result=None) -> List:
     
     return result
 
+# "cover.xhtml" and "title-page.xhtml", not "discovery.xhtml".
+_NOT_A_CHAPTER = re.compile(r'(?<![a-z])(cover|toc|nav|copyright|title|title_?page)(?![a-z])[^/]*$')
+
+
 def fallback_file_based_extraction(book) -> List[Dict]:
     """
     Fallback method to extract chapters when TOC is not available or empty.
@@ -356,18 +416,14 @@ def fallback_file_based_extraction(book) -> List[Dict]:
     """
     chapters = []
     chapter_number = 1
-    items = sorted(book.get_items_of_type(ebooklib.ITEM_DOCUMENT), key=lambda x: x.file_name)
+    items = _spine_documents(book) or sorted(filter(is_document, book.get_items()), key=lambda x: x.file_name)
     
     for item in items:
         # Skip obvious non-chapter files
-        if any(p in item.file_name.lower() for p in ['cover', 'toc', 'nav', 'copyright', 'title']):
+        if _NOT_A_CHAPTER.search(item.file_name.lower()):
             continue
         
-        soup = BeautifulSoup(item.content, 'html.parser')
-        
-        # Remove unwanted tags
-        for tag in soup(['script', 'style', 'nav', 'header', 'footer']):
-            tag.decompose()
+        soup = _page(item)
         
         # Extract title
         title = extract_chapter_title(soup) or f"Chapter {chapter_number}"
@@ -417,41 +473,9 @@ def extract_content_from_soup(soup: BeautifulSoup, anchor: Optional[str] = None,
     """
     body = soup.find('body') or soup
     start = _within_body(_find_anchor(soup, anchor), body)
-    stop = _within_body(_find_anchor(soup, stop_anchor), body) if start is not None else None
-    if start is not None and stop is None:
-        # Last entry in the file: its own block and everything after it, at
-        # every nesting level (not the wrapper around earlier entries).
-        return extract_content_from_elements(_blocks_from(start, body))
-
-    container = body
-    from_top = False   # take the container from its first child
-    if start is not None and stop is not None:
-        # Descend while both anchors sit inside the same wrapper element.
-        while True:
-            a = _child_containing(container, start)
-            b = _child_containing(container, stop)
-            if a is start and a is b and stop is not start and hasattr(a, 'children'):
-                # The start anchor wraps the next entry's anchor (a chapter
-                # <div> ending in an "END OF THE FIRST STAGE" heading): the
-                # chapter is start's own blocks up to that heading.
-                container, from_top = a, True
-                break
-            if a is None or a is not b or a is start or a is stop or not hasattr(a, 'children'):
-                break
-            container = a
-
-    children = [c for c in container.children
-                if not (isinstance(c, NavigableString) and not str(c).strip())]
-    if start is not None:
-        first = None if from_top else _child_containing(container, start)
-        if first is not None and first in children:
-            children = children[children.index(first):]
-        if stop is not None:
-            last = _child_containing(container, stop)
-            if last is not None and last in children:
-                children = children[:children.index(last)]
-
-    return extract_content_from_elements(children)
+    stop = _within_body(_find_anchor(soup, stop_anchor), body)
+    return extract_content_from_elements(_between(
+        body, start and _block_of(start, body), stop and _block_of(stop, body)))
 
 class Para(str):
     """A paragraph's text, plus whether all of its letters are italic in the
@@ -530,65 +554,56 @@ def _letters(node) -> Tuple[int, int]:
     return total, ital
 
 
+# What ends a paragraph, or a word, when found inside an inline element.
+_SPLITTING = list(_BLOCK_NAMES | {'br', 'hr', 'td', 'th'})
+
+
 def extract_content_from_elements(elements) -> List[str]:
     """Extract formatted content from a list of elements/tags. Paragraphs are
     `Para` strings that record whether they are wholly italic."""
     content = []
+    current_buffer = []
+    counts = [0, 0]   # letters, italic letters in the buffer
 
-    # Block tags that should trigger a new paragraph
-    BLOCK_TAGS = {'p', 'div', 'section', 'article', 'aside', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li'}
+    def flush_buffer():
+        text = re.sub(r'\s+', ' ', "".join(current_buffer)).strip()
+        if text:
+            content.append(_para(text, counts[0] > 0 and counts[1] == counts[0]))
+        current_buffer.clear()
+        counts[0] = counts[1] = 0
 
-    def process_element(element):
-        local_content = []
-        current_buffer = []
-        counts = [0, 0]   # letters, italic letters in the buffer
+    def add(node, text):
+        current_buffer.append(text)
+        total, ital = _letters(node)
+        counts[0] += total
+        counts[1] += ital
 
-        def flush_buffer():
-            if current_buffer:
-                text = "".join(current_buffer).strip()
-                if text:
-                    local_content.append(_para(re.sub(r'\s+', ' ', text),
-                                               counts[0] > 0 and counts[1] == counts[0]))
-                current_buffer.clear()
-            counts[0] = counts[1] = 0
+    def process(nodes):
+        for node in nodes:
+            if node is None:   # the edge of a block, see _between
+                flush_buffer()
+            elif isinstance(node, NavigableString):
+                # Not comments and the like. A line break in the file is a space.
+                if isinstance(node, CData) or not isinstance(node, PreformattedString):
+                    add(node, str(node))
+            elif node.name in ('br', 'hr'):
+                flush_buffer()
+            elif node.name in _BLOCK_NAMES:
+                flush_buffer()
+                process(node.children)
+                flush_buffer()
+            elif node.name in ('td', 'th'):   # a table row is one paragraph
+                current_buffer.append(' ')
+                process(node.children)
+                current_buffer.append(' ')
+            elif node.find(_SPLITTING) is not None:
+                process(node.children)
+            else:
+                # Inline element (em, strong, span, etc.)
+                add(node, node.get_text())
 
-        def add(node, text):
-            current_buffer.append(text)
-            total, ital = _letters(node)
-            counts[0] += total
-            counts[1] += ital
-
-        # Handle direct children if it's a tag
-        if hasattr(element, 'children'):
-            for child in element.children:
-                if isinstance(child, Comment):
-                    continue
-                if isinstance(child, NavigableString):
-                    text = str(child).strip('\n\r')
-                    if text:
-                        add(child, text)
-                elif isinstance(child, Tag):
-                    if child.name == 'br':
-                        flush_buffer()
-                    elif child.name in BLOCK_TAGS:
-                        flush_buffer()
-                        local_content.extend(process_element(child))
-                    else:
-                        # Inline element (em, strong, span, etc.)
-                        add(child, child.get_text())
-
-            flush_buffer()
-        return local_content
-
-    for element in elements:
-        if isinstance(element, Tag):
-            content.extend(process_element(element))
-        elif isinstance(element, NavigableString):
-            text = str(element).strip()
-            if text:
-                total, ital = _letters(element)
-                content.append(_para(re.sub(r'\s+', ' ', text), total > 0 and ital == total))
-
+    process(elements)
+    flush_buffer()
     return content
 
 def extract_cover_image(book) -> Optional[bytes]:
