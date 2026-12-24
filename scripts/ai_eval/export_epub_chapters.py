@@ -1,7 +1,9 @@
 """Export local EPUBs to chapters.jsonl for the model eval (no production access).
 
-Uses the same parser as uploads, so paragraph indexes match what the backend
-stores. One line per chapter: {book, title, chapter, chapter_title, paragraphs}.
+Uses the same parser as uploads. Paragraph indexes match books stored before
+app/services/import_cleanup.py existed; a newer upload also loses its "Contents"
+page and repeated headings, so export that one from where it is stored
+(export_cloud_chapters.py, export_local_chapters.py). One line per chapter: {book, title, chapter, chapter_title, paragraphs}.
 
     PYTHONPATH=. python scripts/ai_eval/export_epub_chapters.py OUT.jsonl a.epub b.epub
 """

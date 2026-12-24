@@ -31,6 +31,7 @@ from dotenv import load_dotenv
 load_dotenv(".env")
 
 from app.services.epub_parser import parse_epub_content  # noqa: E402
+from app.services.import_cleanup import tidy_chapters  # noqa: E402
 from app.services.novel_store import calculate_word_count, generate_slug, italic_indexes  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -100,6 +101,15 @@ def compare(new_chapters: list[dict], old: dict[int, list[str]]) -> dict:
     new_words = sum(len(p.split()) for ps in new.values() for p in ps)
     return {"same": same, "old_chapters": len(old), "new_chapters": len(new),
             "old_words": old_words, "new_words": new_words}
+
+
+def parsed_like_stored(chapters: list[dict], rows: list[dict], old: dict[int, list[str]]) -> list[dict]:
+    """The new parse with or without its "Contents" page and repeated headings,
+    as the stored book has them: books stored before tidy_chapters existed
+    keep their chapter and paragraph numbers."""
+    stored = [{"chapterNumber": r["chapter_number"], "chapterTitle": r["title"],
+               "content": old[r["chapter_number"]]} for r in rows]
+    return tidy_chapters(chapters) if tidy_chapters(stored) == stored else chapters
 
 
 def locate(text: str, frac: float, new_chapters: list[dict]) -> tuple[int, int] | None:
@@ -216,6 +226,7 @@ async def run(args) -> int:
         if novel is None:
             print(f"{slug:45} not stored, skipped")
             continue
+        chapters = parsed_like_stored(chapters, rows, old_text)
         cmp = compare(chapters, old_text)
         italic = sum(len(json.loads(italic_indexes(clean(c["content"])))) for c in chapters)
         line = (f"{slug:45} {'same' if cmp['same'] else 'DIFFERS':7} chapters {cmp['old_chapters']:4} -> "

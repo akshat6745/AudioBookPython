@@ -16,6 +16,7 @@ import structlog
 
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import upload_chapter_text_to_r2, _r2_client, _r2_bucket
+from app.services.import_cleanup import tidy_chapters
 
 logger = structlog.get_logger()
 
@@ -141,6 +142,10 @@ async def store_novel(
     keeps the reader's place in it. Raises UploadInProgress while another
     request stores the same book.
 
+    A new book loses its "Contents" page and repeated chapter headings
+    (tidy_chapters). A cut-off book that readers could already open is
+    completed as parsed, so its chapter and paragraph numbers don't move.
+
     `user_id` is None for unowned novels (e.g. the public-domain catalogue);
     `is_public` makes the novel visible in every user's library.
     """
@@ -178,6 +183,8 @@ async def store_novel(
         if row["fresh"]:
             raise UploadInProgress()
         unfinished = unfinished or row
+    if not (unfinished and unfinished["total_chapters"]):
+        chapters = tidy_chapters(chapters)
 
     claim = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     if unfinished:

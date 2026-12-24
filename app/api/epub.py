@@ -16,6 +16,7 @@ from app.services.epub_process import EpubBusy, EpubTimeout, parse_epub
 from app.core.supabase_client import get_supabase_client   # still used for epub_images only
 from app.core.d1_client import get_d1_client
 from app.services.cloudflare_service import _r2_client, _r2_bucket
+from app.services.import_cleanup import tidy_chapters
 from app.services.novel_store import (
     COVER_THUMB_WIDTHS,
     cover_r2_key,
@@ -133,6 +134,7 @@ async def upload_epub(
             raise HTTPException(status_code=401, detail="Not authenticated")
         user_id = user_rows[0]["id"]
 
+        chapter_count = len(tidy_chapters(chapters))   # as store_novel stores them
         slug = await store_novel(
             novel, chapters, cover_image, user_id=user_id, is_public=False
         )
@@ -140,7 +142,7 @@ async def upload_epub(
             return NovelUploadResponse(
                 title=novel.title,
                 author=novel.author,
-                chapterCount=len(chapters),
+                chapterCount=chapter_count,
                 message="Novel already exists in the database"
             )
 
@@ -177,7 +179,7 @@ async def upload_epub(
             slug=slug,
             title=novel.title,
             author=novel.author,
-            chapterCount=len(chapters),
+            chapterCount=chapter_count,
             message=f"Novel uploaded to D1 + R2 with {len(images)} images"
         )
 
