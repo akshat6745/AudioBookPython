@@ -789,3 +789,25 @@ def test_a_name_starting_with_an_accented_capital_has_a_timeline():
     d1.db.commit()
     for name in ("Éowyn", "éowyn", "ÉOWYN"):
         assert [r["text"] for r in run(arcs.timeline(d1, "book", [name], 13))] == ["She rode."], name
+
+
+@pytest.mark.parametrize("level", [arcs.ARC, arcs.SAGA])
+def test_a_timeline_the_model_cannot_write_does_not_cost_the_summary(monkeypatch, level):
+    """Unusable answers twice in a row: the recap still gets its summary, and
+    the next chapters don't pay for the same calls again."""
+    d1, provider = SqliteD1(), PyramidProvider()
+    last = 12 if level == arcs.ARC else arcs.SAGA_CHAPTERS
+    _book(d1, last + 1, parts={13} if level == arcs.ARC else set())
+    rt = jobs.AIRuntime(d1, provider)
+    real = provider.complete
+
+    async def complete(system, user, schema, max_tokens):
+        out, usage = await real(system, user, schema, max_tokens)
+        broken = arcs.TIMELINE_SYSTEM if level == arcs.ARC else arcs.SAGA_TIMELINE_SYSTEM
+        return ({"characters": "none"} if system == broken else out), usage
+
+    monkeypatch.setattr(provider, "complete", complete)
+    for n in range(1, last + 1):
+        _insight(d1, n)
+        run(arcs.build_ready(rt, "book", n))
+    assert (level, 1, last) in _nodes(d1)

@@ -37,6 +37,7 @@ import structlog
 
 from app.services.ai.insights import (
     _call_validated, _trim_words, known_cast)
+from app.services.ai.jobs import PermanentJobError
 from app.services.ai.provider import InvalidOutput
 
 logger = structlog.get_logger()
@@ -375,9 +376,20 @@ async def _build_arc_timeline(rt, novel_id: str, rng: tuple[int, int], rows: lis
             + "\n\nMain characters and facts from this stretch:\n"
             + "\n".join(f"- {n}: " + ("; ".join(_spread(facts.get(n, []), FACTS_PER_CHARACTER))
                                       or "no facts recorded") for n in main))
-    lines = await _call_validated(rt, TIMELINE_SYSTEM, text, _timeline_schema(main),
-                                  TIMELINE_WORDS * 2 * len(main) + 100, _validate_timeline(main))
-    await _store_timeline(rt, novel_id, ARC, rng, lines)
+    await _write_timeline(rt, novel_id, ARC, rng, TIMELINE_SYSTEM, text, main)
+
+
+async def _write_timeline(rt, novel_id: str, level: int, rng: tuple[int, int], system: str,
+                          text: str, main: list[str]) -> None:
+    """An outage is passed on, so the next chapter tries again. Unusable answers
+    are not: the summary would be lost and every chapter would pay for them."""
+    try:
+        lines = await _call_validated(rt, system, text, _timeline_schema(main),
+                                      TIMELINE_WORDS * 2 * len(main) + 100, _validate_timeline(main))
+    except PermanentJobError as e:
+        logger.warning("no character timeline", novel=novel_id, chapters=rng, error=str(e))
+        return
+    await _store_timeline(rt, novel_id, level, rng, lines)
 
 
 def _spread(items: list[str], n: int) -> list[str]:
@@ -420,9 +432,7 @@ async def _build_saga(rt, novel_id: str, rng: tuple[int, int]) -> bool:
                   key=lambda c: -len(by_char[c]))[:TIMELINE_CHARACTERS]
     if main:
         text = "\n\n".join(f"{c}:\n" + "\n".join(f"- {x}" for x in by_char[c]) for c in main)
-        out = await _call_validated(rt, SAGA_TIMELINE_SYSTEM, text, _timeline_schema(main),
-                                    TIMELINE_WORDS * 2 * len(main) + 100, _validate_timeline(main))
-        await _store_timeline(rt, novel_id, SAGA, rng, out)
+        await _write_timeline(rt, novel_id, SAGA, rng, SAGA_TIMELINE_SYSTEM, text, main)
     await _store_node(rt, novel_id, SAGA, rng, summary)   # last, as for an arc
     return True
 
