@@ -144,3 +144,48 @@ def test_a_chapter_stored_again_is_read_again(d1, storage):
     d1.db.execute("UPDATE chapters SET updated_at = '2026-01-02 00:00:00'")
     d1.db.commit()
     assert read() == ("New text.",)
+
+
+# ── Speech ───────────────────────────────────────────────────────────────────
+
+def _voice(monkeypatch, *attempts):
+    """edge-tts, giving these chunks (or raising the exception) per attempt."""
+    left = list(attempts)
+
+    class Communicate:
+        def __init__(self, text, voice):
+            self.script = left.pop(0) if left else []
+
+        async def stream(self):
+            for item in self.script:
+                if isinstance(item, Exception):
+                    raise item
+                yield {"type": "audio", "data": item}
+
+    async def no_wait(_):
+        pass
+
+    monkeypatch.setattr(tts.edge_tts, "Communicate", Communicate)
+    monkeypatch.setattr(tts.asyncio, "sleep", no_wait)
+
+
+async def _speak():
+    reply = await tts.text_to_speech_dual_voice_post(TTSDualVoiceRequest(text="Hello there."), ME)
+    return b"".join([chunk async for chunk in reply.body_iterator])
+
+
+def test_speech_that_fails_is_an_error_not_an_empty_file(monkeypatch):
+    _voice(monkeypatch, *[[ConnectionError("down")]] * 3)
+    assert _fails(_speak()).status_code == 502
+    _voice(monkeypatch)   # answers, but without any audio
+    assert _fails(_speak()).status_code == 502
+
+
+def test_a_retry_does_not_repeat_the_start_of_the_speech(monkeypatch):
+    _voice(monkeypatch, [b"Hel", ConnectionError("cut off")], [b"Hel", b"lo"])
+    assert asyncio.run(_speak()) == b"Hello"
+
+
+def test_a_missing_chapter_is_not_found_when_read_aloud(d1):
+    error = _fails(novels.novel_with_tts("dune", 99, "a", "b", caller=ME))
+    assert error.status_code == 404

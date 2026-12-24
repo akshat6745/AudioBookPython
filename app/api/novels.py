@@ -621,5 +621,7 @@ async def novel_with_tts(
                 "Cache-Control": "no-cache"
             }
         )
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error generating TTS: {str(e)}")

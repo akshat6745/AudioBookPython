@@ -90,8 +90,16 @@ async def text_to_speech_dual_voice_post(
     request: TTSDualVoiceRequest = Body(...),
     caller: AuthenticatedUser = Depends(_tts_rate_limit),
 ):
+    speech = text_to_speech_dual_voice(request.text, request.paragraphVoice, request.dialogueVoice)
+    # Wait for the first audio: once the reply has started, a failure can only
+    # look like an empty file.
+    first = await anext(speech, None)
+    if first is None:
+        raise HTTPException(status_code=502, detail="No audio could be made for this text")
+
     async def audio_generator():
-        async for chunk in text_to_speech_dual_voice(request.text, request.paragraphVoice, request.dialogueVoice):
+        yield first
+        async for chunk in speech:
             yield chunk
 
     return StreamingResponse(
@@ -175,7 +183,7 @@ async def text_to_speech_dual_voice(
                 yield audio_bytes
 
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Error in dual-voice text-to-speech conversion: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"Error in dual-voice text-to-speech conversion: {str(e)}")
 
 
 async def generate_audio(text: str, voice: str, max_retries: int = 3):
@@ -189,14 +197,14 @@ async def generate_audio(text: str, voice: str, max_retries: int = 3):
             t0 = time.perf_counter()
             communicate = edge_tts.Communicate(text, voice)
 
-            has_audio = False
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    has_audio = True
-                    yield chunk["data"]
+            # Kept until the attempt is complete, or a retry would repeat it.
+            audio = [chunk["data"] async for chunk in communicate.stream()
+                     if chunk["type"] == "audio"]
 
             elapsed = time.perf_counter() - t0
-            if has_audio:
+            if audio:
+                for data in audio:
+                    yield data
                 logger.info("segment_done", voice=voice, text_length=len(text), duration_s=round(elapsed, 2))
                 return
             else:
