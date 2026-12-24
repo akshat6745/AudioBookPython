@@ -89,3 +89,58 @@ def test_unexpected_errors_are_not_shown_to_callers():
         request, RuntimeError("Server error for url https://api.cloudflare.com/client/v4/accounts/abc123")))
     assert reply.status_code == 500 and b"abc123" not in reply.body
     assert json.loads(reply.body)["detail"]
+
+
+# ── Stored files ─────────────────────────────────────────────────────────────
+
+class Storage:
+    def __init__(self, error=None):
+        self.files, self.error = {}, error
+
+    def get_object(self, Bucket, Key):
+        code = self.error or ("NoSuchKey" if Key not in self.files else None)
+        if code:
+            raise ClientError({"Error": {"Code": code, "Message": ""}}, "GetObject")
+        return {"Body": SimpleNamespace(read=lambda: self.files[Key])}
+
+    def put_object(self, Bucket, Key, Body, **_):
+        self.files[Key] = Body
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    r2 = Storage()
+    for module in (epub, cloudflare_service):
+        monkeypatch.setattr(module, "_r2_client", lambda: r2)
+        monkeypatch.setattr(module, "_r2_bucket", lambda: "b")
+    return r2
+
+
+@pytest.mark.parametrize("width", [None, 240])
+def test_a_storage_hiccup_does_not_replace_a_books_cover(d1, storage, width):
+    epub._thumb_cache.clear()
+    storage.files["covers/dune.png"] = b"the real cover"
+    storage.error = "InternalError"
+    error = _fails(epub.get_novel_cover("dune", w=width, if_none_match=None))
+    assert error.status_code == 500
+    assert storage.files == {"covers/dune.png": b"the real cover"}
+
+
+def test_a_missing_cover_is_still_generated(d1, storage):
+    assert asyncio.run(epub.get_novel_cover("dune", w=None, if_none_match=None)).status_code == 200
+    assert "covers/dune.png" in storage.files
+
+
+def test_a_chapter_stored_again_is_read_again(d1, storage):
+    """The text is cached per server process; the one that stored the new text
+    can't clear the others' caches."""
+    def read():
+        return asyncio.run(novels.fetch_chapter(1, "dune", caller=ME))["content"]
+
+    storage.files["novels/dune/chapter_1.txt.gz"] = b"Old text."
+    assert read() == ("Old text.",)
+    storage.files["novels/dune/chapter_1.txt.gz"] = b"New text."
+    assert read() == ("Old text.",)   # still cached: the chapter row has not changed
+    d1.db.execute("UPDATE chapters SET updated_at = '2026-01-02 00:00:00'")
+    d1.db.commit()
+    assert read() == ("New text.",)

@@ -132,10 +132,12 @@ def read_chapter_text_from_r2(r2_key: str) -> str:
 
 
 @lru_cache(maxsize=512)
-def get_chapter_paragraphs(r2_key: str) -> tuple[str, ...]:
+def get_chapter_paragraphs(r2_key: str, version: str = "") -> tuple[str, ...]:
     """
     Read chapter from R2 and return a tuple of paragraph strings.
-    Cached in-memory by r2_key. Returns a tuple so the LRU value is immutable —
+    Cached in-memory by r2_key and `version` (the chapter row's updated_at):
+    a book deleted and added again keeps its keys, and each server process has
+    its own cache. Returns a tuple so the LRU value is immutable —
     callers should treat it as read-only.
     """
     text = read_chapter_text_from_r2(r2_key)

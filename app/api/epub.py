@@ -325,8 +325,10 @@ def _r2_get(key: str) -> Optional[tuple[bytes, str]]:
     try:
         obj = _r2_client().get_object(Bucket=_r2_bucket(), Key=key)
         return obj["Body"].read(), obj.get("ContentType", "image/png")
-    except ClientError:
-        return None
+    except ClientError as e:
+        if e.response["Error"]["Code"] in ("NoSuchKey", "404"):
+            return None
+        raise   # a passing failure: "no cover" would replace the real one
 
 
 def _r2_put(key: str, data: bytes, content_type: str) -> None:

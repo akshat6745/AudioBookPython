@@ -536,7 +536,7 @@ async def fetch_chapter(
         novel_id = await resolve_novel_id(d1, novelName, username=username)
 
         rows = await d1.query(
-            "SELECT chapter_number, title, r2_content_path, italic_paragraphs "
+            "SELECT chapter_number, title, r2_content_path, italic_paragraphs, updated_at "
             "FROM chapters WHERE novel_id = ? AND chapter_number = ?",
             [novel_id, chapterNumber],
         )
@@ -553,7 +553,7 @@ async def fetch_chapter(
 
         # Fetch actual text from R2 (runs in thread pool to avoid blocking event loop)
         paragraphs = await asyncio.get_event_loop().run_in_executor(
-            None, get_chapter_paragraphs, r2_key
+            None, get_chapter_paragraphs, r2_key, row.get("updated_at") or ""
         )
 
         logger.info("Fetched chapter from R2", novel=novelName, chapter=chapterNumber,
