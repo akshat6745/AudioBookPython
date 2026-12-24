@@ -1,7 +1,8 @@
 """Import a Kaggle EVAL_ARCS=1 run into the local AI database: the chapters'
 insights (import_insights.import_run: only chapters whose stored paragraphs
 match what the model saw) and the run's story_nodes and character_timeline
-rows from out/arcs.sqlite (replacing the books' existing ones).
+rows from out/arcs.sqlite (replacing the books' existing ones). Those rows go
+by chapter number, so they are left out when any chapter didn't match.
 
     LOCAL_DATA_DIR=local/snapshot AI_DB_PATH=local/ai.sqlite PYTHONPATH=. \\
         python scripts/ai_eval/import_arcs_run.py RUN_DIR LABEL
@@ -30,6 +31,9 @@ async def main(run_dir: str, label: str) -> None:
         sys.exit("refusing: a database is not local")
     counts = await import_run(d1, run_dir, get_chapter_paragraphs, label=label, ai_db=ai_db)
     print("chapters:", dict(counts))
+    if counts["text_differs"] or counts["moved_chapter"]:
+        sys.exit("story_nodes and character_timeline NOT imported: some chapters differ from the "
+                 "stored book, so the summaries would tell the wrong ones")
     src = sqlite3.connect(os.path.join(run_dir, "arcs.sqlite"))
     src.row_factory = sqlite3.Row
     for table in ("story_nodes", "character_timeline"):

@@ -2,12 +2,15 @@
 Migration script: Supabase → Cloudflare D1 + R2  (PARALLEL version)
 
 Uses ThreadPoolExecutor (20 workers) to upload R2 + insert D1 in parallel.
-Safe to re-run — INSERT OR IGNORE skips already-migrated chapters.
+Safe to re-run: a chapter D1 already has is left alone, its text in R2 too
+(the book may have been uploaded again since).
 
 Usage:
-    python scripts/migrate_to_cloudflare.py
+    python scripts/migrate_to_cloudflare.py           # dry run
+    python scripts/migrate_to_cloudflare.py --apply   # writes
 """
 
+import argparse
 import os
 import gzip
 import time
@@ -75,19 +78,23 @@ def compress(content) -> bytes:
     return gzip.compress(text.encode("utf-8"), compresslevel=9)
 
 
-def d1_execute(sql: str, params: list = None) -> dict:
+def d1_statement(sql: str, params: list = None) -> dict:
     payload = {"sql": sql, "params": params or []}
     resp = get_http().post(D1_QUERY_URL, headers=D1_HEADERS, json=payload)
     resp.raise_for_status()
     data = resp.json()
     if not data.get("success"):
         raise RuntimeError(f"D1 error: {data.get('errors')}")
-    return data["result"][0].get("meta", {})
+    return data["result"][0]
+
+
+def d1_execute(sql: str, params: list = None) -> dict:
+    return d1_statement(sql, params).get("meta", {})
 
 
 # ── Per-chapter work (runs in thread pool) ─────────────────────────────────────
 
-def migrate_chapter(ch: dict, id_to_slug: dict) -> tuple[bool, str]:
+def migrate_chapter(ch: dict, id_to_slug: dict, apply: bool) -> tuple[bool, str]:
     """
     Upload one chapter to R2 and insert its metadata into D1.
     Returns (was_new, label).
@@ -96,10 +103,19 @@ def migrate_chapter(ch: dict, id_to_slug: dict) -> tuple[bool, str]:
     chap_num   = int(ch["chapter_number"])
     content    = ch.get("content") or []
     r2_key     = f"novels/{novel_slug}/chapter_{chap_num}.txt.gz"
+    chapter_id = f"{novel_slug}_ch_{chap_num}"
+    label      = f"{novel_slug} ch.{chap_num}"
+    if d1_statement(
+        "SELECT 1 FROM chapters WHERE id = ? OR (novel_id = ? AND chapter_number = ?)",
+        [chapter_id, novel_slug, chap_num],
+    ).get("results"):
+        return False, label
+    if not apply:
+        return True, label
     compressed = compress(content)
     word_count = int(ch.get("word_count") or 0)
 
-    # 1. R2 upload (always overwrite — idempotent)
+    # 1. R2 upload
     get_r2().put_object(
         Bucket=R2_BUCKET,
         Key=r2_key,
@@ -109,7 +125,6 @@ def migrate_chapter(ch: dict, id_to_slug: dict) -> tuple[bool, str]:
     )
 
     # 2. D1 insert
-    chapter_id = f"{novel_slug}_ch_{chap_num}"
     meta = d1_execute(
         """
         INSERT OR IGNORE INTO chapters
@@ -128,11 +143,11 @@ def migrate_chapter(ch: dict, id_to_slug: dict) -> tuple[bool, str]:
         ],
     )
     was_new = meta.get("rows_written", 0) > 0
-    return was_new, f"{novel_slug} ch.{chap_num}"
+    return was_new, label
 
 # ── Step 1: Migrate Novels ────────────────────────────────────────────────────
 
-def migrate_novels(sb: Client) -> dict[str, str]:
+def migrate_novels(sb: Client, apply: bool) -> dict[str, str]:
     print("\n─────────────────────────────────────────────")
     print("  📚 Migrating novels → D1")
     print("─────────────────────────────────────────────")
@@ -142,6 +157,9 @@ def migrate_novels(sb: Client) -> dict[str, str]:
     for novel in novels:
         slug = novel.get("slug") or str(novel["id"])
         id_to_slug[str(novel["id"])] = slug
+        if not apply:
+            print(f"  {novel['title'][:50]}  →  {slug}")
+            continue
         meta = d1_execute(
             """
             INSERT OR IGNORE INTO novels
@@ -161,7 +179,7 @@ def migrate_novels(sb: Client) -> dict[str, str]:
 
 # ── Step 2: Migrate Chapters (parallel) ──────────────────────────────────────
 
-def migrate_chapters(sb: Client, id_to_slug: dict[str, str]) -> None:
+def migrate_chapters(sb: Client, id_to_slug: dict[str, str], apply: bool) -> None:
     print("\n─────────────────────────────────────────────")
     print(f"  📄 Migrating chapters → R2 + D1  [{MAX_WORKERS} threads]")
     print("─────────────────────────────────────────────\n")
@@ -187,7 +205,7 @@ def migrate_chapters(sb: Client, id_to_slug: dict[str, str]) -> None:
             if not batch:
                 break
 
-            futures = {pool.submit(migrate_chapter, ch, id_to_slug): ch for ch in batch}
+            futures = {pool.submit(migrate_chapter, ch, id_to_slug, apply): ch for ch in batch}
             for fut in as_completed(futures):
                 try:
                     was_new, label = fut.result()
@@ -215,28 +233,35 @@ def migrate_chapters(sb: Client, id_to_slug: dict[str, str]) -> None:
                 f"skipped={total_skip} —"
             )
 
-    print(f"\n  Chapters migrated : {total_done}")
+    print(f"\n  Chapters {'migrated ' if apply else 'to migrate'}: {total_done}")
     print(f"  Chapters skipped  : {total_skip} (already existed)")
 
 # ── Step 3: Update total_chapters on each novel ───────────────────────────────
 
-def update_novel_counts() -> None:
+def update_novel_counts(slugs: list[str]) -> None:
     print("\n─────────────────────────────────────────────")
     print("  🔢 Updating total_chapters counts in D1")
     print("─────────────────────────────────────────────\n")
-    meta = d1_execute(
-        """
-        UPDATE novels
-        SET total_chapters = (
-            SELECT COUNT(*) FROM chapters WHERE chapters.novel_id = novels.id
+    # Only these books: another one may be in the middle of an upload.
+    for slug in slugs:
+        d1_execute(
+            """
+            UPDATE novels
+            SET total_chapters = (
+                SELECT COUNT(*) FROM chapters WHERE chapters.novel_id = novels.id
+            )
+            WHERE id = ?
+            """,
+            [slug],
         )
-        """
-    )
-    print(f"  Updated {meta.get('rows_written','?')} novels")
+    print(f"  Updated {len(slugs)} novels")
 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
-def main():
+def main(argv: list[str] | None = None):
+    parser = argparse.ArgumentParser(description="Supabase → Cloudflare D1 + R2")
+    parser.add_argument("--apply", action="store_true", help="write to D1 and R2 (default: dry run)")
+    apply = parser.parse_args(argv).apply
     t0 = time.time()
     print("\n" + "═" * 60)
     print("   🚀  Supabase → Cloudflare D1 + R2  Migration")
@@ -245,14 +270,16 @@ def main():
 
     sb: Client = create_client(SUPABASE_URL, SUPABASE_KEY)
 
-    id_to_slug = migrate_novels(sb)
-    migrate_chapters(sb, id_to_slug)
-    update_novel_counts()
+    id_to_slug = migrate_novels(sb, apply)
+    migrate_chapters(sb, id_to_slug, apply)
+    if apply:
+        update_novel_counts(list(id_to_slug.values()))
 
     elapsed = time.time() - t0
     m, s = divmod(int(elapsed), 60)
     print("\n" + "═" * 60)
-    print(f"   🎉  Migration complete in {m}m {s}s")
+    print(f"   🎉  Migration complete in {m}m {s}s" if apply
+          else "   Dry run: nothing written (add --apply)")
     print("═" * 60)
 
 

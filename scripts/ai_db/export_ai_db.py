@@ -135,6 +135,8 @@ async def main() -> int:
     local = sqlite3.connect(f"file:{a.db}?mode=ro", uri=True)
     local.row_factory = sqlite3.Row
     out = Path(a.out)
+    if out.exists() and out.samefile(a.db):
+        sys.exit(f"--out is the database being read ({a.db}): give another file")
     report = await build(local, get_d1_client(), get_chapter_paragraphs,
                          Runs(a.runs or ["downloads/ai_eval"], dict(r.split("=", 1) for r in a.run)), out, a.book)
     for book, count in report.items():

@@ -101,5 +101,5 @@ Render will automatically build and deploy the application using the configurati
 ## Migration Tools
 
 If you are migrating from the old Supabase Postgres architecture to Cloudflare, use the included one-off scripts:
-* `python scripts/migrate_to_cloudflare.py` - Migrates novels and chapters from Supabase to D1 and R2
-* `python scripts/migrate_users_to_d1.py` - Migrates `users_data` table from Supabase to D1 `users`/`user_progress` tables.
+* `python scripts/migrate_to_cloudflare.py [--apply]` - Migrates novels and chapters from Supabase to D1 and R2
+* `python scripts/migrate_users_to_d1.py [--apply]` - Migrates `users_data` table from Supabase to D1 `users`/`user_progress` tables.

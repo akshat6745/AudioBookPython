@@ -129,7 +129,7 @@ async def move_positions(d1, slug, old_rows, old_text, new_chapters, apply: bool
     order = [(r["chapter_number"], i) for r in old_rows for i in range(len(old_text[r["chapter_number"]]))]
     index = {k: n for n, k in enumerate(order)}
     total_new = len(new_chapters)
-    notes = []
+    notes, passages = [], {}
     for table, key in (("user_progress", "id"), ("saved_passages", "id")):
         for r in await d1.query(f"SELECT * FROM {table} WHERE novel_id = ?", [slug]):
             ch, para = r["chapter_number"], r.get("paragraph_index")
@@ -139,14 +139,46 @@ async def move_positions(d1, slug, old_rows, old_text, new_chapters, apply: bool
             if paras:
                 p = min(max(p, 0), len(paras) - 1)
                 spot = locate(paras[p], index.get((ch, p), 0) / max(1, len(order)), new_chapters)
-            if spot is None:
+            found = spot is not None
+            if not found:
                 spot = (min(ch, total_new), None if para is None else 0)
             new_ch, new_para = spot[0], (None if para is None and spot[1] == 0 else spot[1])
             notes.append(f"{table} {r[key]}: ch{ch} p{para} -> ch{new_ch} p{new_para}")
-            if apply:
+            if table == "saved_passages":
+                passages.setdefault(r["user_id"], []).append((r[key], (ch, para), (new_ch, new_para), found))
+            elif apply:
                 await d1.execute(f"UPDATE {table} SET chapter_number = ?, paragraph_index = ? WHERE id = ?",
                                  [new_ch, new_para, r[key]])
+    if apply:
+        for moves in passages.values():
+            for row_id, (new_ch, new_para) in in_free_order(moves):
+                await d1.execute("UPDATE saved_passages SET chapter_number = ?, paragraph_index = ? WHERE id = ?",
+                                 [new_ch, new_para, row_id])
     return notes
+
+
+def in_free_order(moves: list[tuple]) -> list[tuple]:
+    """One reader's (id, from, to, found) moves as (id, to) steps. A paragraph
+    holds one saved passage per reader, so each step goes to a place that is
+    free by then. Where two end up at the same paragraph, the one whose text was
+    `found` there gets it and the other goes to the next."""
+    goal: dict = {}
+    for row_id, _, (ch, para), _ in sorted(moves, key=lambda m: not m[3]):
+        while (ch, para) in goal.values():
+            para += 1
+        goal[row_id] = (ch, para)
+    at = {row_id: old for row_id, old, _, _ in moves}
+    steps = []
+    while waiting := [i for i in at if at[i] != goal[i]]:
+        taken = set(at.values())
+        row_id = next((i for i in waiting if goal[i] not in taken), None)
+        if row_id is not None:
+            at[row_id] = goal[row_id]
+        else:   # they wait for each other: one steps aside
+            row_id = waiting[0]
+            at[row_id] = (goal[row_id][0], 1 + max(p for _, p in taken | set(goal.values())))
+        steps.append((row_id, at[row_id]))
+    return steps
 
 
 async def replace(d1, slug, novel, old_rows, old_text, new_chapters) -> None:
@@ -252,6 +284,7 @@ async def run(args) -> int:
                 await replace(d1, slug, novel, rows, old_text, chapters)
                 await move_positions(d1, slug, rows, old_text, chapters, apply=True)
                 print(f"    replaced ({time.monotonic() - started:.0f}s), backup in {BACKUP_DIR / slug}/<time>")
+                print("    if this book was analysed: its AI rows still have the old chapter numbers, import them again")
         else:
             bad += 1
     await d1.close()
