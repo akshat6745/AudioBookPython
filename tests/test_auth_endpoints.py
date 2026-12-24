@@ -20,6 +20,8 @@ import sys
 import types
 import uuid
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import HTTPException
 
@@ -125,6 +127,7 @@ def d1(monkeypatch):
     fake = FakeD1()
     monkeypatch.setattr(user_api, "get_d1_client", lambda: fake)
     monkeypatch.setattr("app.api.deps.get_d1_client", lambda: fake)
+    monkeypatch.setattr("app.core.d1_client.get_ai_db", lambda: AsyncMock())
     return fake
 
 

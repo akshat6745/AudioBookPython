@@ -15,6 +15,8 @@ import sys
 import types
 from types import SimpleNamespace
 
+from unittest.mock import AsyncMock
+
 import pytest
 from fastapi import HTTPException
 
@@ -188,6 +190,7 @@ CHAPTERS = [
 def _patch(monkeypatch, d1, deleted_r2=None):
     monkeypatch.setattr(novel_store, "get_d1_client", lambda: d1)
     monkeypatch.setattr(novels_api, "get_d1_client", lambda: d1)
+    monkeypatch.setattr("app.core.d1_client.get_ai_db", lambda: AsyncMock())
     monkeypatch.setattr(
         novel_store,
         "upload_chapter_text_to_r2",
