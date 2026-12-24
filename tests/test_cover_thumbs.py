@@ -126,3 +126,36 @@ def test_evict_drops_every_width():
     epub._thumb_cache["other@240"] = (b"y", "image/webp", 1e18)
     epub._evict_thumbs("wok")
     assert list(epub._thumb_cache) == ["other@240"]
+
+
+def test_covers_replaced_in_bulk_show_in_the_small_sizes(monkeypatch):
+    from fastapi import UploadFile
+    from starlette.datastructures import Headers
+
+    from app.core.local_d1 import LocalD1Client
+    from app.services import novel_store
+
+    class R2:
+        files = {"covers/dune.png": _jpeg(400, 600), "covers/dune.png.w240.webp": b"old"}
+
+        def put_object(self, Bucket, Key, Body, **_):
+            self.files[Key] = Body
+
+        def delete_objects(self, Bucket, Delete):
+            for o in Delete["Objects"]:
+                self.files.pop(o["Key"], None)
+
+    d1, r2 = LocalD1Client(":memory:"), R2()
+    d1.db.execute("INSERT INTO novels (id, title) VALUES ('dune', 'Dune')")
+    d1.db.commit()
+    monkeypatch.setattr(epub, "get_d1_client", lambda: d1)
+    for module in (epub, novel_store):
+        monkeypatch.setattr(module, "_r2_client", lambda: r2)
+        monkeypatch.setattr(module, "_r2_bucket", lambda: "b")
+    epub._thumb_cache["dune@240"] = (b"old", "image/webp", time.monotonic())
+
+    new = UploadFile(io.BytesIO(b"new"), filename="dune.jpg",
+                     headers=Headers({"content-type": "image/jpeg"}))
+    reply = _run(epub.bulk_upload_covers([new], caller=None))
+    assert reply["uploaded"] == 1
+    assert r2.files == {"covers/dune.png": b"new"} and not epub._thumb_cache

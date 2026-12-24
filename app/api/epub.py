@@ -519,6 +519,8 @@ async def bulk_upload_covers(
                 "UPDATE novels SET cover_url = ? WHERE id = ?",
                 [r2_key, slug],
             )
+            await run_in_threadpool(delete_cover_thumbs, slug)
+            _evict_thumbs(slug)
 
             results.append({"novel": slug, "status": "uploaded", "size": len(image_bytes)})
             logger.info("Bulk uploaded cover", novel=slug)
