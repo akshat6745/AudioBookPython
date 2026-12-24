@@ -594,6 +594,7 @@ def test_analysis_status_counts_chapters_and_live_jobs(env, monkeypatch):
         "datetime('now', ?))",
         [("other", 1, "queued", "+0 seconds"), ("other", 2, "leased", "+1 hour"),
          ("other", 3, "leased", "-1 hour"), ("other", 4, "done", "+0 seconds")])
+    d1.db.execute("INSERT INTO novels (id, title, is_public) VALUES ('other', 'Other', 1)")
     d1.db.commit()
     reader = AuthenticatedUser(id="u1", username="reader")
     got = run(ai_api.ai_analysis(caller=reader))["novels"]

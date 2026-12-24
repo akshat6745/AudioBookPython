@@ -8,7 +8,7 @@ import time
 import zipfile
 from typing import Optional
 from fastapi.responses import Response
-from app.api.deps import AuthenticatedUser, get_current_user, require_admin
+from app.api.deps import AuthenticatedUser, get_current_user, get_optional_user, require_admin
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
 from app.models.schemas import NovelUploadResponse, ImageInfo, NovelImagesResponse
@@ -200,12 +200,50 @@ async def upload_epub(
         await file.close()
 
 
+# ── Who may see a book's pictures ─────────────────────────────────────────────
+
+# Book id -> when it was last seen to be public, so the covers of the public
+# library don't each cost a database round trip.
+_public_books: dict[str, float] = {}
+_PUBLIC_BOOK_TTL = 3600
+# Never from a shared cache, and asked again each time: the next person to use
+# this browser may not be the owner.
+_PRIVATE_CACHE = "private, no-cache"
+
+
+async def _is_public_book(novel_id: str, caller: Optional[AuthenticatedUser]) -> Optional[bool]:
+    """True for a public (or unowned) book, False for the caller's own private
+    one, None when the book is unknown. Someone else's private book is a 404,
+    like one that doesn't exist: its title alone says what they read."""
+    now = time.monotonic()
+    if now - _public_books.get(novel_id, -_PUBLIC_BOOK_TTL) < _PUBLIC_BOOK_TTL:
+        return True
+    rows = await get_d1_client().query(
+        "SELECT user_id, is_public FROM novels WHERE id = ?", [novel_id])
+    if not rows:
+        return None
+    owner = rows[0].get("user_id")
+    if rows[0].get("is_public") or owner is None:
+        if len(_public_books) > 10_000:
+            _public_books.clear()
+        _public_books[novel_id] = now
+        return True
+    if not isinstance(caller, AuthenticatedUser) or caller.id != owner:
+        raise HTTPException(status_code=404, detail="Novel not found")
+    return False
+
+
 # ── Image routes (still Supabase — images are binary blobs) ──────────────────
 
 @router.get("/novel/{novel_id}/image/{image_id}")
-async def get_novel_image(novel_id: str, image_id: str):
+async def get_novel_image(
+    novel_id: str,
+    image_id: str,
+    caller: Optional[AuthenticatedUser] = Depends(get_optional_user),
+):
     """Retrieve a single image from Supabase."""
     try:
+        private = await _is_public_book(novel_id, caller) is False
         supabase = get_supabase_client()
 
         actual_id = _resolve_supabase_novel_id(supabase, novel_id)
@@ -226,7 +264,7 @@ async def get_novel_image(novel_id: str, image_id: str):
             content=image_bytes,
             media_type=image_data.get("content_type", "image/jpeg"),
             headers={
-                "Cache-Control": "public, max-age=3600",
+                "Cache-Control": _PRIVATE_CACHE if private else "public, max-age=3600",
                 "Content-Disposition": f"inline; filename=\"{image_data.get('original_path', 'image')}\"",
             }
         )
@@ -237,9 +275,13 @@ async def get_novel_image(novel_id: str, image_id: str):
 
 
 @router.get("/novel/{novel_id}/images", response_model=NovelImagesResponse)
-async def get_novel_images_list(novel_id: str):
+async def get_novel_images_list(
+    novel_id: str,
+    caller: Optional[AuthenticatedUser] = Depends(get_optional_user),
+):
     """List all images for a novel."""
     try:
+        await _is_public_book(novel_id, caller)
         supabase = get_supabase_client()
 
         actual_id = _resolve_supabase_novel_id(supabase, novel_id)
@@ -280,10 +322,8 @@ _THUMB_CACHE_MAX = 256  # ~25 KB each → a few MB of RAM at most
 # worker within the TTL even though only one worker handled the upload.
 _THUMB_CACHE_TTL = 3600
 _thumb_cache: "OrderedDict[str, tuple[bytes, str, float]]" = OrderedDict()
-_COVER_CACHE_HEADERS = {
-    # A day fresh, then revalidated with the ETag (a cheap 304).
-    "Cache-Control": "public, max-age=86400, stale-while-revalidate=604800",
-}
+# A day fresh, then revalidated with the ETag (a cheap 304).
+_PUBLIC_COVER_CACHE = "public, max-age=86400, stale-while-revalidate=604800"
 
 
 def _evict_thumbs(novel_id: str) -> None:
@@ -313,9 +353,10 @@ def _etag(data: bytes) -> str:
     return '"' + hashlib.sha1(data).hexdigest()[:16] + '"'
 
 
-def _cover_response(data: bytes, media_type: str, if_none_match: Optional[str]) -> Response:
+def _cover_response(data: bytes, media_type: str, if_none_match: Optional[str],
+                    public: bool) -> Response:
     tag = _etag(data)
-    headers = {**_COVER_CACHE_HEADERS, "ETag": tag}
+    headers = {"Cache-Control": _PUBLIC_COVER_CACHE if public else _PRIVATE_CACHE, "ETag": tag}
     if if_none_match and tag in if_none_match:
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type=media_type, headers=headers)
@@ -363,22 +404,27 @@ async def get_novel_cover(
     novel_id: str,
     w: Optional[int] = Query(default=None, ge=1, le=4000),
     if_none_match: Optional[str] = Header(default=None),
+    caller: Optional[AuthenticatedUser] = Depends(get_optional_user),
 ):
     """
     Return a cover image for the novel. If none exists in R2 one is generated.
     `?w=` returns a WebP thumbnail at the nearest of 160/240/320/480 px wide.
+    Public books need no sign-in; a private book's cover needs its owner's.
     """
     try:
+        public = await _is_public_book(novel_id, caller)
+        if public is None:
+            raise HTTPException(status_code=404, detail="Novel not found")
         if w is None:
             data, media_type = await _original_cover(novel_id)
-            return _cover_response(data, media_type, if_none_match)
+            return _cover_response(data, media_type, if_none_match, public)
 
         width = _snap_width(w)
         cache_key = f"{novel_id}@{width}"
         hit = _thumb_cache.get(cache_key)
         if hit and time.monotonic() - hit[2] < _THUMB_CACHE_TTL:
             _thumb_cache.move_to_end(cache_key)
-            return _cover_response(hit[0], hit[1], if_none_match)
+            return _cover_response(hit[0], hit[1], if_none_match, public)
 
         thumb_key = cover_thumb_r2_key(novel_id, width)
         found = await run_in_threadpool(_r2_get, thumb_key)
@@ -396,7 +442,7 @@ async def get_novel_cover(
         _thumb_cache.move_to_end(cache_key)
         if len(_thumb_cache) > _THUMB_CACHE_MAX:
             _thumb_cache.popitem(last=False)
-        return _cover_response(data, "image/webp", if_none_match)
+        return _cover_response(data, "image/webp", if_none_match, public)
     except HTTPException:
         raise
     except Exception as e:

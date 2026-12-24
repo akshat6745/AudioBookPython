@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 from app.api import epub
+from app.core.local_d1 import LocalD1Client
 
 
 def _jpeg(w=1824, h=2726) -> bytes:
@@ -22,8 +23,10 @@ def _run(coro):
 @pytest.fixture(autouse=True)
 def clear_cache():
     epub._thumb_cache.clear()
+    epub._public_books.clear()
     yield
     epub._thumb_cache.clear()
+    epub._public_books.clear()
 
 
 @pytest.mark.parametrize("asked,got", [(1, 160), (160, 160), (200, 240), (320, 320), (321, 480), (4000, 480)])
@@ -61,6 +64,11 @@ def _wire(monkeypatch, r2: dict, original=None):
     async def fake_original(novel_id):
         return original or _jpeg(), "image/jpeg"
 
+    d1 = LocalD1Client(":memory:")
+    d1.db.executemany("INSERT INTO novels (id, title, is_public) VALUES (?, ?, 1)",
+                      [(book, book) for book in ("wok", "n0", "n1", "n2", "n3", "n4")])
+    d1.db.commit()
+    monkeypatch.setattr(epub, "get_d1_client", lambda: d1)
     monkeypatch.setattr(epub, "_r2_get", fake_get)
     monkeypatch.setattr(epub, "_r2_put", fake_put)
     monkeypatch.setattr(epub, "_original_cover", fake_original)
@@ -132,7 +140,6 @@ def test_covers_replaced_in_bulk_show_in_the_small_sizes(monkeypatch):
     from fastapi import UploadFile
     from starlette.datastructures import Headers
 
-    from app.core.local_d1 import LocalD1Client
     from app.services import novel_store
 
     class R2:

@@ -64,10 +64,14 @@ async def ai_status(caller: AuthenticatedUser = Depends(get_current_user)):
 async def ai_analysis(caller: AuthenticatedUser = Depends(get_current_user)):
     """Per book: how many chapters have analysis and how many are being
     analysed now, so the library can show done / in progress / not started.
-    The app compares `analysed` with the book's chapter count. AI tables only:
-    no Cloudflare reads. Empty when no AI feature is on."""
+    The app compares `analysed` with the book's chapter count. Only books in
+    the caller's library: the id of someone's private upload is its title.
+    Empty when no AI feature is on."""
     if not ai_config.enabled_features():
         return {"novels": {}}
+    # A separate query, not a join: the AI tables may live in another database.
+    visible = {r["id"] for r in await get_d1_client().query(
+        "SELECT id FROM novels WHERE is_public = 1 OR user_id = ?", [caller.id])}
     db = get_ai_db()
     done = await db.query(
         "SELECT novel_id, COUNT(*) AS n FROM chapter_insights GROUP BY novel_id")
@@ -79,7 +83,7 @@ async def ai_analysis(caller: AuthenticatedUser = Depends(get_current_user)):
         out.setdefault(r["novel_id"], {"analysed": 0, "active": 0})["analysed"] = int(r["n"])
     for r in active:
         out.setdefault(r["novel_id"], {"analysed": 0, "active": 0})["active"] = int(r["n"])
-    return {"novels": out}
+    return {"novels": {novel: n for novel, n in out.items() if novel in visible}}
 
 
 @router.get("/ai/recap")
