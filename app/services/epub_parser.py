@@ -399,8 +399,11 @@ def extract_chapter_title(soup: BeautifulSoup) -> str:
     # Fallback to paragraph-based title detection
     for p in soup.find_all('p')[:5]:
         text = p.get_text().strip()
-        if re.match(r'^(chapter|prologue|epilogue|part|interlude|section)(\\s+|$)', text, re.IGNORECASE):
-            return text[:200]
+        # Short, and not "Part of him knew ...": those are sentences.
+        if len(text) <= 100 and re.match(
+            r'^(chapter|prologue|epilogue|part|interlude|section)(?!\s+of\b)(\s+|$)', text, re.IGNORECASE
+        ):
+            return text
     
     return ""
 
