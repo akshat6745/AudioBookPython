@@ -143,8 +143,9 @@ async def store_novel(
     request stores the same book.
 
     A new book loses its "Contents" page and repeated chapter headings
-    (tidy_chapters). A cut-off book that readers could already open is
-    completed as parsed, so its chapter and paragraph numbers don't move.
+    (tidy_chapters). A cut-off book that readers could already open only gets
+    the chapters it lacks, as parsed, so its chapter and paragraph numbers don't
+    move. If the parser numbers it differently by now, it is left as it is.
 
     `user_id` is None for unowned novels (e.g. the public-domain catalogue);
     `is_public` makes the novel visible in every user's library.
@@ -183,8 +184,19 @@ async def store_novel(
         if row["fresh"]:
             raise UploadInProgress()
         unfinished = unfinished or row
-    if not (unfinished and unfinished["total_chapters"]):
+    total = len(chapters)
+    if unfinished and unfinished["total_chapters"]:
+        titles = {r["chapter_number"]: r["title"] for r in await d1.query(
+            "SELECT chapter_number, title FROM chapters WHERE novel_id = ?", [unfinished["id"]])}
+        missing = [c for c in chapters if c["chapterNumber"] not in titles]
+        same = [c for c in chapters if titles.get(c["chapterNumber"]) == c.get("chapterTitle")]
+        if total != unfinished["total_chapters"] or len(same) != len(titles):
+            logger.warning("Unfinished book not completed: numbered differently now", slug=unfinished["id"])
+            return None
+        chapters = missing
+    else:
         chapters = tidy_chapters(chapters)
+        total = len(chapters)
 
     claim = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
     if unfinished:
@@ -255,13 +267,13 @@ async def store_novel(
         if unfinished:   # the cut-off upload may have been a longer edition
             await d1.execute(
                 "DELETE FROM chapters WHERE novel_id = ? AND chapter_number > ?",
-                [slug, len(chapters)],
+                [slug, total],
             )
         if not await _holds(d1, slug, claim):
             raise UploadInProgress()
         await d1.execute(
             "UPDATE novels SET total_chapters = ? WHERE id = ? AND updated_at = ?",
-            [len(chapters), slug, claim],
+            [total, slug, claim],
         )
     except BaseException:
         # Let the others stop first, or they would write after the clean-up.

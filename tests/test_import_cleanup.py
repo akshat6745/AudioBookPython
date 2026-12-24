@@ -129,6 +129,37 @@ def test_a_stored_book_keeps_its_numbers(d1):
     assert again == got
 
 
+def _cut_off(d1, stored, total):
+    """Being read, with only these chapters of it stored (by an older parser)."""
+    d1.db.execute("INSERT INTO novels (id, title, total_chapters, updated_at) "
+                  "VALUES ('test-book', 'Test Book', ?, datetime('now', '-1 day'))", [total])
+    for n, (title, content) in enumerate(stored, 1):
+        d1.texts[n] = content
+        d1.db.execute("INSERT INTO chapters (id, novel_id, chapter_number, title, r2_content_path) "
+                      "VALUES (?, 'test-book', ?, ?, 'k')", [f"test-book_ch_{n}", n, title])
+    d1.db.commit()
+
+
+def test_completing_a_stored_book_leaves_the_chapters_it_has(d1):
+    """The parser may split their paragraphs differently by now."""
+    stored = [("Contents", ["Stored", "as", "it was."]), (NAMES[0], ["Heading", "Two", "halves."])]
+    _cut_off(d1, stored, 4)
+    _, got = _store(d1, _book(CONTENTS))
+    assert [(t, c) for _, t, c in got[:2]] == stored
+    assert [t for _, t, _ in got] == ["Contents", *NAMES] and PROSE in got[3][2]
+
+
+@pytest.mark.parametrize("stored,total", [
+    ([("Part One", ["Twice."]), ("Contents", ["List."])], 5),   # the old parser told a part's start twice
+    ([("Contents", ["List."])], 9),
+])
+def test_a_stored_book_that_is_numbered_differently_now_is_left_alone(d1, stored, total):
+    _cut_off(d1, stored, total)
+    slug, got = _store(d1, _book(CONTENTS))
+    assert slug is None and [(t, c) for _, t, c in got] == stored
+    assert d1.rows("SELECT total_chapters AS n FROM novels")[0]["n"] == total
+
+
 def test_reupload_compares_with_the_book_as_it_was_stored():
     reupload = pytest.importorskip("reupload_novels")
     _, chapters, _, _ = parse_epub_content(_book(CONTENTS))
