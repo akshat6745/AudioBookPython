@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
+from app.models.schemas import Number
 from app.api.novels import fetch_chapter
 from app.api.tts import generate_audio, text_to_speech_dual_voice
 from stream_zip import async_stream_zip, ZIP_32
@@ -41,7 +42,7 @@ async def get_download_progress(
 @router.get("/download-chapter/{novel_name}/{chapter_number}")
 async def download_chapter(
     novel_name: str, 
-    chapter_number: int,
+    chapter_number: Number,
     voice: str = Query(..., description="Voice for narration"),
     dialogue_voice: str = Query(..., description="Voice for dialogue"),
     progress_id: str = Query(None, description="Unique ID to track progress"),

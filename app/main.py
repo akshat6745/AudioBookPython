@@ -1,4 +1,6 @@
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -156,6 +158,14 @@ async def global_exception_handler(request: Request, exc: Exception):
         # The text of the error can name our accounts and servers: log only.
         content={"message": "Internal Server Error", "detail": "Internal Server Error"},
     )
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request_handler(request: Request, exc: RequestValidationError):
+    """FastAPI's own reply without the values sent: it repeats them, and one
+    like Infinity can't be written as JSON, which made the reply a 500."""
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(
+        [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()])})
+
 
 app.include_router(novels.router)
 app.include_router(tts.router)

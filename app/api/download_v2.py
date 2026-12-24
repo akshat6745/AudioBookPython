@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse, FileResponse
 from app.api.deps import AuthenticatedUser, get_current_user
 from app.core.rate_limit import rate_limit
 from app.core.settings import settings
+from app.models.schemas import Number
 from app.api.novels import fetch_chapter
 from app.api.tts import text_to_speech_dual_voice
 import json
@@ -34,7 +35,7 @@ download_status: Dict[str, Dict[str, Any]] = {}
 
 class DownloadRequest(BaseModel):
     novel_name: str
-    chapter_number: int
+    chapter_number: Number
     narrator_voice: str
     dialogue_voice: str
 
@@ -302,7 +303,7 @@ async def cleanup_download(
 
 @router.delete("/download/cleanup/old")
 async def cleanup_old_downloads(
-    max_age_hours: int = 24,
+    max_age_hours: Number = 24,
     caller: AuthenticatedUser = Depends(get_current_user),
 ):
     """Clean up downloads older than specified hours.

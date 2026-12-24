@@ -1,5 +1,9 @@
 from pydantic import BaseModel, Field
-from typing import List, Literal, Optional
+from typing import Annotated, List, Literal, Optional
+
+# A chapter, page or paragraph number, or an age in hours. Further out no book
+# has one, and past 64 bits the database refuses the number.
+Number = Annotated[int, Field(ge=-1_000_000, le=1_000_000)]
 
 class NovelInfo(BaseModel):
     id: Optional[str] = None
@@ -43,20 +47,20 @@ class NovelProgress(BaseModel):
 class UserProgressRequest(BaseModel):
     # No username field: the caller is identified by their access token.
     novelName: str
-    lastChapterRead: int
+    lastChapterRead: Number
     # 0-based index into the chapter's `content` paragraphs (the chapter
     # title is NOT counted). Optional so older clients that only track the
     # chapter keep working: omitting it keeps the stored paragraph when the
     # chapter is unchanged and clears it when the chapter changes.
-    paragraphIndex: Optional[int] = Field(default=None, ge=0)
+    paragraphIndex: Optional[Number] = Field(default=None, ge=0)
 
 class SavedPassageRequest(BaseModel):
     # No username: the caller comes from the access token.
     novelName: str
-    chapterNumber: int = Field(ge=1)
+    chapterNumber: Number = Field(ge=1)
     # Same convention as progress: 0-based into the chapter's `content`
     # paragraphs, chapter title not counted.
-    paragraphIndex: int = Field(ge=0)
+    paragraphIndex: Number = Field(ge=0)
     text: str = Field(min_length=1)
 
 class FeedbackRequest(BaseModel):

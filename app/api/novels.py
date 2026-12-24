@@ -36,7 +36,7 @@ _tts_rate_limit = rate_limit(
 
 session = None  # This will be set by the main app
 
-from app.models.schemas import NovelInfo
+from app.models.schemas import NovelInfo, Number
 
 def extract_paragraphs_from_soup(soup: BeautifulSoup, chapter_title_text: str) -> dict:
     # ... (rest of the function remains the same, but I'll provide the whole block for replacement)
@@ -470,7 +470,7 @@ async def delete_novel(
 @router.get("/chapters-with-pages/{novel_name}")
 async def fetch_chapters_with_pages(
     novel_name: str,
-    page: Optional[int] = 1,
+    page: Optional[Number] = 1,
     caller: Optional[AuthenticatedUser] = Depends(get_optional_user),
 ):
     """Fetch paginated chapter list (metadata only) from Cloudflare D1."""
@@ -527,7 +527,7 @@ def _italic_list(raw) -> list:
 
 @router.get("/chapter")
 async def fetch_chapter(
-    chapterNumber: int,
+    chapterNumber: Number,
     novelName: str,
     caller: Optional[AuthenticatedUser] = Depends(get_optional_user),
 ):
@@ -584,7 +584,7 @@ async def fetch_chapter(
 @router.get("/novel-with-tts")
 async def novel_with_tts(
     novelName: str,
-    chapterNumber: int,
+    chapterNumber: Number,
     voice: str,
     dialogueVoice: str,
     caller: AuthenticatedUser = Depends(_tts_rate_limit),
