@@ -59,7 +59,7 @@ async def can_spend(d1, provider: str, now: datetime | None = None) -> bool:
             [utc_day(now), provider],
         )
         used = float(rows[0]["units"]) if rows else 0.0
-        if used < settings.AI_DAILY_NEURON_CAP:   # inside the free allowance
+        if used < min(settings.AI_DAILY_NEURON_CAP, FREE_NEURONS_PER_DAY):   # still free
             return True
     budget = float(settings.AI_MONTHLY_BUDGET_USD or 0)
     if budget <= 0:

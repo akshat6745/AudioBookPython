@@ -40,7 +40,10 @@ class ProviderError(RuntimeError):
 
 
 class InvalidOutput(ProviderError):
-    """The model answered, but not with the JSON asked for."""
+    """The model answered, but not with the JSON asked for. `usage`: what the
+    answer cost all the same, if known."""
+
+    usage: Optional[Usage] = None
 
 
 class ProviderDisabled(ProviderError):
@@ -150,7 +153,11 @@ class WorkersAIProvider:
         )
         # usd stays 0: the daily neuron cap keeps us inside the free allowance.
         usage = Usage(WORKERS_AI, neurons)
-        return _parse_json(result.get("response")), usage
+        try:
+            return _parse_json(result.get("response")), usage
+        except InvalidOutput as e:
+            e.usage = usage
+            raise
 
 
 class AnthropicProvider:
@@ -279,6 +286,8 @@ class AnthropicChat:
         except anthropic.APIConnectionError as e:
             raise ProviderError(f"Claude unreachable: {type(e).__name__}") from e
         except anthropic.APIStatusError as e:
+            if e.status_code in (429, 529):   # too many requests; overloaded
+                raise rate_limited(e.response) from e
             raise ProviderError(f"Claude HTTP {e.status_code}: {e.message[:200]}") from e
         if resp.stop_reason == "refusal":
             raise ProviderError("Claude declined the request")

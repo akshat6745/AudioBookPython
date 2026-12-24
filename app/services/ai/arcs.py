@@ -286,7 +286,8 @@ async def build_ready(rt, novel_id: str, chapter: int) -> list[tuple[int, int, i
     before them (a node whose build failed is retried by the next chapter).
     Returns the (level, first, last) built."""
     built: list[tuple[int, int, int]] = []
-    for ch in sorted({chapter, cell(chapter)[0] - 1} - {0}):
+    arc_start = arc_range(chapter, arc_starts(await _cell_chapters(rt.d1, novel_id, chapter)))[0]
+    for ch in sorted({chapter, arc_start - 1} - {0}):
         rows = await _cell_chapters(rt.d1, novel_id, ch)
         existing = {int(r["chapter_number"]) for r in rows}
         arc = arc_range(ch, arc_starts(rows))
@@ -334,9 +335,10 @@ async def _build_arc(rt, novel_id: str, rng: tuple[int, int], blocks: list[tuple
         text = "\n".join(f"{label}: {s}" for label, s in notes)
         summary = await _call_validated(rt, _summary_system(ARC), text, _summary_schema(ARC),
                                         SUMMARY_WORDS[ARC] * 3, _validate_summary(ARC))
-    await _store_node(rt, novel_id, ARC, rng, summary)
     if notes:
         await _build_arc_timeline(rt, novel_id, rng, rows, notes)
+    # Last: the node marks the whole arc as done.
+    await _store_node(rt, novel_id, ARC, rng, summary)
     return True
 
 
@@ -406,7 +408,6 @@ async def _build_saga(rt, novel_id: str, rng: tuple[int, int]) -> bool:
                          for a in notes)
         summary = await _call_validated(rt, _summary_system(SAGA), text, _summary_schema(SAGA),
                                         SUMMARY_WORDS[SAGA] * 3, _validate_summary(SAGA))
-    await _store_node(rt, novel_id, SAGA, rng, summary)
     lines = await rt.ai_db.query(
         "SELECT first_chapter, last_chapter, character, text FROM character_timeline "
         "WHERE novel_id = ? AND level = ? AND first_chapter BETWEEN ? AND ? "
@@ -422,6 +423,7 @@ async def _build_saga(rt, novel_id: str, rng: tuple[int, int]) -> bool:
         out = await _call_validated(rt, SAGA_TIMELINE_SYSTEM, text, _timeline_schema(main),
                                     TIMELINE_WORDS * 2 * len(main) + 100, _validate_timeline(main))
         await _store_timeline(rt, novel_id, SAGA, rng, out)
+    await _store_node(rt, novel_id, SAGA, rng, summary)   # last, as for an arc
     return True
 
 
@@ -547,14 +549,16 @@ async def timeline(ai_db, novel_id: str, names: list[str], before: int) -> list[
     they condense. Items: {level, first, last, text}."""
     if not names:
         return []
-    marks = ",".join("?" * len(names))
     rows = await ai_db.query(
-        f"SELECT level, first_chapter, last_chapter, text FROM character_timeline "
-        f"WHERE novel_id = ? AND last_chapter < ? AND lower(character) IN ({marks}) "
-        f"ORDER BY first_chapter, level DESC", [novel_id, before, *[n.lower() for n in names]])
+        "SELECT level, first_chapter, last_chapter, character, text FROM character_timeline "
+        "WHERE novel_id = ? AND last_chapter < ? ORDER BY first_chapter, level DESC",
+        [novel_id, before])
+    wanted = {n.lower() for n in names}   # not in SQL: its lower() leaves É as it is
     out: list[dict] = []
     covered = 0
     for r in rows:
+        if r["character"].lower() not in wanted:
+            continue
         first, last = int(r["first_chapter"]), int(r["last_chapter"])
         if first <= covered:
             continue   # inside a saga line already taken

@@ -412,7 +412,7 @@ async def _enqueue_ai_lookahead(d1, novel_id: str, chapter_number: int) -> None:
     if not ai_config.any_enabled() or not settings.AI_RUN_JOBS:
         return
     try:
-        await ai_jobs.enqueue_lookahead(get_ai_db(), novel_id, int(chapter_number))
+        await ai_jobs.enqueue_lookahead(get_ai_db(), novel_id, int(chapter_number), books=d1)
     except Exception as e:  # noqa: BLE001
         logger.warning("AI look-ahead enqueue failed", novel=novel_id, error=str(e))
 

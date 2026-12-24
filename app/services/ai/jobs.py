@@ -18,7 +18,7 @@ from typing import Awaitable, Callable, Optional
 import structlog
 
 from app.services.ai import budget
-from app.services.ai.provider import InsightsProvider
+from app.services.ai.provider import InsightsProvider, InvalidOutput
 
 logger = structlog.get_logger()
 
@@ -57,7 +57,12 @@ class AIRuntime:
     async def complete(self, system: str, user: str, schema: dict, max_tokens: int) -> dict:
         if not await self.can_spend():
             raise BudgetExhausted(self.provider.name)
-        result, usage = await self.provider.complete(system, user, schema, max_tokens)
+        try:
+            result, usage = await self.provider.complete(system, user, schema, max_tokens)
+        except InvalidOutput as e:
+            if e.usage:
+                await budget.record(self.ai_db, e.usage)
+            raise
         await budget.record(self.ai_db, usage)
         return result
 
@@ -83,14 +88,20 @@ def get_handler() -> Optional[Handler]:
 
 # ── Queue operations ──────────────────────────────────────────────────────────
 
-async def enqueue_lookahead(d1, novel_id: str, chapter_number: int) -> None:
-    """Queue chapters N..N+3 that exist and aren't queued or done yet."""
-    await d1.execute(
-        "INSERT OR IGNORE INTO ai_jobs (novel_id, chapter_number, priority) "
-        "SELECT novel_id, chapter_number, ? FROM chapters "
-        "WHERE novel_id = ? AND chapter_number BETWEEN ? AND ?",
-        [int(time.time()), novel_id, chapter_number, chapter_number + LOOKAHEAD],
+async def enqueue_lookahead(ai_db, novel_id: str, chapter_number: int, books=None) -> None:
+    """Queue chapters N..N+3 that exist and aren't queued or done yet. `books`:
+    the database with the chapters, when the AI tables have their own."""
+    chapters = await (books or ai_db).query(
+        "SELECT chapter_number FROM chapters WHERE novel_id = ? AND chapter_number BETWEEN ? AND ?",
+        [novel_id, chapter_number, chapter_number + LOOKAHEAD],
     )
+    if chapters:
+        now = int(time.time())
+        await ai_db.execute(
+            "INSERT OR IGNORE INTO ai_jobs (novel_id, chapter_number, priority) VALUES "
+            + ", ".join(["(?, ?, ?)"] * len(chapters)),
+            [v for c in chapters for v in (novel_id, int(c["chapter_number"]), now)],
+        )
 
 
 async def claim(d1) -> Optional[Job]:
@@ -117,20 +128,24 @@ async def mark_done(d1, job: Job) -> None:
     )
 
 
+# Only while this worker still holds the job: after LEASE_SECONDS another one may
+# have taken it over (one more attempt), and may even be done.
+_STILL_MINE = "WHERE novel_id = ? AND chapter_number = ? AND status = 'leased' AND attempts = ?"
+
+
 async def mark_error(d1, job: Job, error: str) -> None:
     """Back to the queue for another try, or `failed` after MAX_ATTEMPTS."""
     await d1.execute(
         "UPDATE ai_jobs SET status = CASE WHEN attempts >= ? THEN 'failed' ELSE 'queued' END, "
-        "leased_until = NULL, error = ? WHERE novel_id = ? AND chapter_number = ?",
-        [MAX_ATTEMPTS, error[:500], job.novel_id, job.chapter_number],
+        "leased_until = NULL, error = ? " + _STILL_MINE,
+        [MAX_ATTEMPTS, error[:500], job.novel_id, job.chapter_number, job.attempts],
     )
 
 
 async def mark_failed(d1, job: Job, error: str) -> None:
     await d1.execute(
-        "UPDATE ai_jobs SET status = 'failed', leased_until = NULL, error = ? "
-        "WHERE novel_id = ? AND chapter_number = ?",
-        [error[:500], job.novel_id, job.chapter_number],
+        "UPDATE ai_jobs SET status = 'failed', leased_until = NULL, error = ? " + _STILL_MINE,
+        [error[:500], job.novel_id, job.chapter_number, job.attempts],
     )
 
 
@@ -138,8 +153,8 @@ async def release(d1, job: Job) -> None:
     """Give the job back without counting the attempt (budget ran out)."""
     await d1.execute(
         "UPDATE ai_jobs SET status = 'queued', leased_until = NULL, "
-        "attempts = MAX(attempts - 1, 0) WHERE novel_id = ? AND chapter_number = ?",
-        [job.novel_id, job.chapter_number],
+        "attempts = MAX(attempts - 1, 0) " + _STILL_MINE,
+        [job.novel_id, job.chapter_number, job.attempts],
     )
 
 
@@ -201,5 +216,7 @@ async def ai_loop(
         if outcome == "budget":
             logger.info("AI budget reached; pausing until next UTC day")
             await sleep(budget.seconds_until_next_utc_day())
+        elif outcome == "retry":   # often an outage: don't use up every attempt at once
+            await sleep(ERROR_SECONDS)
         elif outcome == "idle":
             await sleep(IDLE_SECONDS)

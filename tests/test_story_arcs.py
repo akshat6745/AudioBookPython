@@ -753,3 +753,39 @@ def test_a_speaker_known_only_by_title_is_kept():
     assert insights.speaker_here("the king", words, [])
     assert insights.guard_speaker("the king", words, set()) == "the king"
     assert not insights.speaker_here("the queen", words, [])
+
+
+def test_a_failed_timeline_is_built_with_the_next_chapter(monkeypatch):
+    """The arc's row says "done": stored before its timeline, a failure in
+    between left the arc without one for good."""
+    d1, provider = SqliteD1(), PyramidProvider()
+    _book(d1, 25, parts={13})
+    rt = jobs.AIRuntime(d1, provider)
+    real, broken = provider.complete, [True]
+
+    async def complete(system, user, schema, max_tokens):
+        if "characters" in schema["properties"] and broken:
+            broken.clear()
+            raise RuntimeError("Workers AI HTTP 502")
+        return await real(system, user, schema, max_tokens)
+
+    monkeypatch.setattr(provider, "complete", complete)
+    for n in range(1, 13):
+        _insight(d1, n)
+    with pytest.raises(RuntimeError):
+        run(arcs.build_ready(rt, "book", 12))
+    _insight(d1, 13)
+    run(arcs.build_ready(rt, "book", 13))
+    assert (arcs.ARC, 1, 12) in _nodes(d1)
+    assert d1.rows("SELECT DISTINCT first_chapter, last_chapter FROM character_timeline") == [
+        {"first_chapter": 1, "last_chapter": 12}]
+
+
+def test_a_name_starting_with_an_accented_capital_has_a_timeline():
+    """SQLite's lower() only knows A-Z."""
+    d1 = SqliteD1()
+    d1.db.execute("INSERT INTO character_timeline (novel_id, level, first_chapter, last_chapter, character, "
+                  "text, model, prompt_version) VALUES ('book', 2, 1, 12, 'Éowyn', 'She rode.', 'm', 1)")
+    d1.db.commit()
+    for name in ("Éowyn", "éowyn", "ÉOWYN"):
+        assert [r["text"] for r in run(arcs.timeline(d1, "book", [name], 13))] == ["She rode."], name
