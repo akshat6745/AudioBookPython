@@ -221,3 +221,52 @@ def test_leaving_a_chapter_download_stops_its_speech(d1, monkeypatch):
         assert running == set()
 
     asyncio.run(flow())
+
+
+# ── Two first Google sign-ins at once ────────────────────────────────────────
+
+def _cloudflare_with(db):
+    """D1 over HTTP: a refused statement is a 400, and every reply takes a
+    moment, so requests made together really overlap."""
+    async def answer(request):
+        body = json.loads(request.content)
+        await asyncio.sleep(0.01)
+        try:
+            if body["sql"].lstrip().startswith("SELECT"):
+                result = {"results": db.rows(body["sql"], body["params"])}
+            else:
+                result = {"meta": await db.execute(body["sql"], body["params"])}
+        except Exception as exc:
+            return httpx.Response(400, json={"success": False, "errors": [
+                {"code": 7500, "message": f"{exc}: SQLITE_CONSTRAINT"}]})
+        return httpx.Response(200, json={"success": True, "result": [result]})
+
+    client = d1_client.D1Client()
+    client._http = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    return client
+
+
+@pytest.mark.parametrize("head_start", [0, 0.015, 0.025, 0.035])
+def test_a_double_first_google_sign_in_gives_one_account(d1, monkeypatch, head_start):
+    from app.core.google_identity import GoogleIdentity
+    from app.core.settings import settings
+    from app.models.schemas import GoogleSignInRequest
+
+    client = _cloudflare_with(d1)
+    monkeypatch.setattr(user, "get_d1_client", lambda: client)
+    monkeypatch.setattr(user, "verify_google_id_token",
+                        lambda token, client_id: GoogleIdentity(subject="g1", email="new@example.com"))
+    monkeypatch.setattr(settings, "GOOGLE_CLIENT_ID", "id")
+    monkeypatch.setattr(settings, "JWT_SECRET", "x" * 40)
+
+    async def sign_in(wait):
+        await asyncio.sleep(wait)
+        return await user.google_sign_in(GoogleSignInRequest(idToken="t"))
+
+    async def both():
+        return await asyncio.gather(sign_in(0), sign_in(head_start))
+
+    replies = asyncio.run(both())
+    assert [r["username"] for r in replies] == ["new@example.com"] * 2
+    assert all(r["googleLinked"] for r in replies)
+    assert len(d1.rows("SELECT id FROM users WHERE google_sub = 'g1'")) == 1
