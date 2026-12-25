@@ -2,8 +2,9 @@
 Migration script: Supabase → Cloudflare D1 + R2  (PARALLEL version)
 
 Uses ThreadPoolExecutor (20 workers) to upload R2 + insert D1 in parallel.
-Safe to re-run: a chapter D1 already has is left alone, its text in R2 too
-(the book may have been uploaded again since).
+Safe to re-run: a chapter D1 already has is left alone, its text in R2 too.
+A book that is complete in D1, or a reader's own, gets nothing: it may have been
+stored again since, with other chapter numbers.
 
 Usage:
     python scripts/migrate_to_cloudflare.py           # dry run
@@ -94,13 +95,15 @@ def d1_execute(sql: str, params: list = None) -> dict:
 
 # ── Per-chapter work (runs in thread pool) ─────────────────────────────────────
 
-def migrate_chapter(ch: dict, id_to_slug: dict, apply: bool) -> tuple[bool, str]:
+def migrate_chapter(ch: dict, id_to_slug: dict[str, str | None], apply: bool) -> tuple[bool, str]:
     """
     Upload one chapter to R2 and insert its metadata into D1.
     Returns (was_new, label).
     """
     novel_slug = id_to_slug.get(str(ch["novel_id"]), str(ch["novel_id"]))
     chap_num   = int(ch["chapter_number"])
+    if novel_slug is None:
+        return False, f"novel {ch['novel_id']} ch.{chap_num}"
     content    = ch.get("content") or []
     r2_key     = f"novels/{novel_slug}/chapter_{chap_num}.txt.gz"
     chapter_id = f"{novel_slug}_ch_{chap_num}"
@@ -147,15 +150,29 @@ def migrate_chapter(ch: dict, id_to_slug: dict, apply: bool) -> tuple[bool, str]
 
 # ── Step 1: Migrate Novels ────────────────────────────────────────────────────
 
-def migrate_novels(sb: Client, apply: bool) -> dict[str, str]:
+def stored_since(slug: str) -> bool:
+    """Whether D1's book of this name is complete, or a reader's own."""
+    return bool(d1_statement(
+        "SELECT 1 FROM novels WHERE id = ? AND (user_id IS NOT NULL OR (total_chapters > 0 AND "
+        "total_chapters <= (SELECT COUNT(*) FROM chapters WHERE novel_id = novels.id)))",
+        [slug],
+    ).get("results"))
+
+
+def migrate_novels(sb: Client, apply: bool) -> dict[str, str | None]:
+    """Supabase id -> slug, None for a book to leave alone."""
     print("\n─────────────────────────────────────────────")
     print("  📚 Migrating novels → D1")
     print("─────────────────────────────────────────────")
     novels = sb.table("novels").select("*").execute().data
     print(f"  Found {len(novels)} novels\n")
-    id_to_slug: dict[str, str] = {}
+    id_to_slug: dict[str, str | None] = {}
     for novel in novels:
         slug = novel.get("slug") or str(novel["id"])
+        if stored_since(slug):
+            id_to_slug[str(novel["id"])] = None
+            print(f"  [complete] {novel['title'][:50]}  →  {slug}, left alone")
+            continue
         id_to_slug[str(novel["id"])] = slug
         if not apply:
             print(f"  {novel['title'][:50]}  →  {slug}")
@@ -179,7 +196,7 @@ def migrate_novels(sb: Client, apply: bool) -> dict[str, str]:
 
 # ── Step 2: Migrate Chapters (parallel) ──────────────────────────────────────
 
-def migrate_chapters(sb: Client, id_to_slug: dict[str, str], apply: bool) -> None:
+def migrate_chapters(sb: Client, id_to_slug: dict[str, str | None], apply: bool) -> None:
     print("\n─────────────────────────────────────────────")
     print(f"  📄 Migrating chapters → R2 + D1  [{MAX_WORKERS} threads]")
     print("─────────────────────────────────────────────\n")
@@ -273,7 +290,7 @@ def main(argv: list[str] | None = None):
     id_to_slug = migrate_novels(sb, apply)
     migrate_chapters(sb, id_to_slug, apply)
     if apply:
-        update_novel_counts(list(id_to_slug.values()))
+        update_novel_counts([slug for slug in id_to_slug.values() if slug])
 
     elapsed = time.time() - t0
     m, s = divmod(int(elapsed), 60)

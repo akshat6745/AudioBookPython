@@ -81,11 +81,11 @@ def test_migrating_users_again_keeps_where_people_are_now(d1, monkeypatch):
     assert users["bob"] != "bobs secret" and verify_password("bobs secret", users["bob"])
 
 
-def test_migrating_books_again_keeps_the_text_stored_since(d1, monkeypatch):
+def _book_migration(monkeypatch, d1, files):
+    """The script with a Supabase holding two old chapters of Dune."""
     monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("SUPABASE_KEY", "x")
     module = importlib.import_module("migrate_to_cloudflare")
-    files = {"novels/dune/chapter_1.txt.gz": b"the newer text"}
     r2 = SimpleNamespace(put_object=lambda Bucket, Key, Body, **_: files.update({Key: Body}))
     monkeypatch.setattr(module, "get_r2", lambda: r2)
 
@@ -101,6 +101,12 @@ def test_migrating_books_again_keeps_the_text_stored_since(d1, monkeypatch):
         "novels": [{"id": 7, "slug": "dune", "title": "Dune"}],
         "chapters": [{"id": n, "novel_id": 7, "chapter_number": n, "chapter_title": str(n),
                       "content": [f"Old text {n}."], "word_count": 3} for n in (1, 2)]}))
+    return module
+
+
+def test_migrating_books_again_keeps_the_text_stored_since(d1, monkeypatch):
+    files = {"novels/dune/chapter_1.txt.gz": b"the newer text"}
+    module = _book_migration(monkeypatch, d1, files)
     module.main([])
     assert len(files) == 1 and len(d1.rows("SELECT * FROM chapters")) == 2   # a dry run writes nothing
     module.main(["--apply"])
@@ -108,6 +114,20 @@ def test_migrating_books_again_keeps_the_text_stored_since(d1, monkeypatch):
     assert gzip.decompress(files.pop("novels/dune/chapter_2.txt.gz")) == b"Old text 2." and not files
     # Only its own books are recounted: 'new' is still being uploaded.
     assert {r["id"]: r["total_chapters"] for r in d1.rows("SELECT * FROM novels")} == {"dune": 2, "new": 0}
+
+
+@pytest.mark.parametrize("since", [
+    "UPDATE novels SET total_chapters = 1 WHERE id = 'dune'",                    # stored again, without "Contents"
+    "UPDATE novels SET total_chapters = 0, user_id = 'u1' WHERE id = 'dune'",    # a reader's own, still being added
+])
+def test_migrating_books_again_adds_nothing_to_a_book_stored_since(d1, monkeypatch, since):
+    d1.db.execute(since)
+    d1.db.commit()
+    before = d1.rows("SELECT id, total_chapters FROM novels")
+    files = {}
+    _book_migration(monkeypatch, d1, files).main(["--apply"])
+    assert not files and len(d1.rows("SELECT * FROM chapters")) == 2
+    assert d1.rows("SELECT id, total_chapters FROM novels") == before
 
 
 # ── Replacing a book's text ──────────────────────────────────────────────────
