@@ -109,7 +109,8 @@ def parsed_like_stored(chapters: list[dict], rows: list[dict], old: dict[int, li
     keep their chapter and paragraph numbers."""
     stored = [{"chapterNumber": r["chapter_number"], "chapterTitle": r["title"],
                "content": old[r["chapter_number"]]} for r in rows]
-    return tidy_chapters(chapters) if tidy_chapters(stored) == stored else chapters
+    tidy = tidy_chapters(chapters)
+    return tidy if compare(tidy, old)["same"] or tidy_chapters(stored) == stored else chapters
 
 
 def locate(text: str, frac: float, new_chapters: list[dict]) -> tuple[int, int] | None:

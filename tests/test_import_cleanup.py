@@ -160,9 +160,13 @@ def test_a_stored_book_that_is_numbered_differently_now_is_left_alone(d1, stored
     assert d1.rows("SELECT total_chapters AS n FROM novels")[0]["n"] == total
 
 
-def test_reupload_compares_with_the_book_as_it_was_stored():
+@pytest.mark.parametrize("chapters_html", [
+    None,
+    [("Chapter 1", f"<h2>Chapter 1</h2><h2>Chapter 1</h2><p>{PROSE}</p>")],   # one of the two goes
+])
+def test_reupload_compares_with_the_book_as_it_was_stored(chapters_html):
     reupload = pytest.importorskip("reupload_novels")
-    _, chapters, _, _ = parse_epub_content(_book(CONTENTS))
+    _, chapters, _, _ = parse_epub_content(_book(CONTENTS, chapters_html))
     for stored in (chapters, reupload.tidy_chapters(chapters)):
         rows = [{"chapter_number": c["chapterNumber"], "title": c["chapterTitle"]} for c in stored]
         old = {c["chapterNumber"]: [p.strip() for p in c["content"]] for c in stored}
